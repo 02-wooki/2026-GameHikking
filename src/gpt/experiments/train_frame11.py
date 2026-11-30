@@ -29,7 +29,7 @@ import torch
 import torch.nn.functional as F
 
 import frame_eval as FE
-from frame_model import HEADS, INTENTS, FrameModel, Masker, decode, to_example
+from frame_model import HEADS, INTENTS, ROLES, FrameModel, Masker, decode, to_example
 from lol_tokenizer import load as load_tokenizer
 
 INIT = ROOT / "checkpoints" / "minigpt_pretrain_v4.pt"
@@ -39,6 +39,8 @@ SMOKE = os.environ.get("SMOKE") == "1"
 AUG_PREV = float(os.environ.get("AUG_PREV", 0.5))
 # 11c: 역할 꼬리. 챔피언 역할을 문장 끝에 다시 적은 자리표시에서 읽는다 (frame_model.encode 설명)
 ROLE_TAIL = os.environ.get("ROLE_TAIL", "1") == "1"
+# 11h: 맞대결 줄 일부만 쓰기. run5로 맞대결이 학습 데이터의 약 18%(실제 질문은 3%)가 되자 '상대 X' 표시가 있어도 맞대결로 답함
+DUEL_KEEP = float(os.environ.get("DUEL_KEEP", 1.0))
 TAG = os.environ.get("TAG", "frame11c" if ROLE_TAIL else "frame11b" if AUG_PREV > 0 else "frame11")
 OUT_CKPT = ROOT / "checkpoints" / ("minigpt_frame11_smoke.pt" if SMOKE else f"minigpt_{TAG}.pt")
 EVAL_JSON = ROOT / "checkpoints" / f"{TAG}_eval.json"
@@ -77,6 +79,9 @@ def augment_prev(rows, frac, rng):
 
 def load_rows(path, aug=0.0):
     rows = [json.loads(l) for l in open(path, encoding="utf-8") if l.strip()]
+    if DUEL_KEEP < 1 and not SMOKE:
+        drng = random.Random(SEED + 1)
+        rows = [r for r in rows if not any(c["역할"] == "맞대결" for c in r["틀"]["챔피언"]) or drng.random() < DUEL_KEEP]
     if aug > 0:
         rows = augment_prev(rows, aug, random.Random(SEED))
     exs, bad = [], 0
@@ -94,7 +99,7 @@ if SMOKE:
     print(f"[SMOKE] 코드 점검: 정답 세트 {len(train)}개로 학습하고 같은 세트로 평가 (과적합 확인용, 성능 아님). 버린 줄 {bad}")
 else:
     train, bad = load_rows(DATA, AUG_PREV)
-    print(f"[{TAG}] 학습 {len(train)}개 ({DATA}, 이전 턴 섞기 {AUG_PREV:.0%}), 버린 줄 {bad} | 평가: 실제 질문 {len(gold)}개")
+    print(f"[{TAG}] 학습 {len(train)}개 ({DATA}, 이전 턴 섞기 {AUG_PREV:.0%}, 맞대결 남기기 {DUEL_KEEP:.0%}), 버린 줄 {bad} | 평가: 실제 질문 {len(gold)}개")
 assert train, "학습 데이터가 없습니다"
 
 model = FrameModel(len(tok), D_MODEL, N_LAYER, N_HEAD, BLOCK_SIZE, DROPOUT).to(device)
@@ -180,7 +185,7 @@ for it in range(1, MAX_ITERS + 1):
 
 torch.save({"model": model.state_dict(), "iter": MAX_ITERS, "intents": INTENTS, "heads": HEADS,
             "config": dict(vocab_size=len(tok), d_model=D_MODEL, n_layer=N_LAYER, n_head=N_HEAD, block_size=BLOCK_SIZE),
-            "role_tail": ROLE_TAIL, "aug_prev": AUG_PREV},
+            "role_tail": ROLE_TAIL, "aug_prev": AUG_PREV, "duel_keep": DUEL_KEEP, "roles": ROLES},
            OUT_CKPT)
 acc, per_scope, wrong = FE.score(gold, predict)
 print(f"저장 {OUT_CKPT.name} (마지막 회차)")
