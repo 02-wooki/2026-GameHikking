@@ -1,0 +1,20 @@
+[Unit]
+Description=GameHikking experiment 12 labeling page (/label/)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sysadmin
+WorkingDirectory=/home/sysadmin/2026-GameHikking
+ExecStart=/home/sysadmin/2026-GameHikking/.venv/bin/streamlit run src/gpt/experiments/label_direction12.py --server.port 8531 --server.address 127.0.0.1 --server.baseUrlPath label --server.headless true --browser.gatherUsageStats false
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+# 정답 파일은 저장소 밖에 쌓는다: 재배포·git pull에도 남도록. 맥으로 받기: bash deploy/pull_labels.sh
+Environment=GH_LABEL_DIR=/home/sysadmin/gamehikking-labels
+# 팀 암호 (deploy_label.sh가 물어서 만듦, 저장소에 넣지 않음)
+Environment=GH_LABEL_PASS_FILE=/home/sysadmin/gamehikking-labels/.pass
+
+[Install]
+WantedBy=multi-user.target

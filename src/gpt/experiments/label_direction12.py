@@ -2,12 +2,24 @@
 
 표본: 최신 10개 패치 변경 줄 359개 중 무작위 150개 (숫자 줄·문장 줄 구분 없이 — 서비스에서는 모든 줄을 AI가 판정하므로)
   규칙 판정은 비교용으로만 함께 저장하고 화면에는 숨긴다
-저장: data/direction12/gold.jsonl (누를 때마다 한 줄 추가, 같은 id는 마지막 값이 유효 -> 다시 고칠 수 있음)
+저장: <라벨 폴더>/gold_<이름>.jsonl — 사람마다 따로 (두 사람이 같은 150줄을 각자 붙여 일치율을 잼, 사용자 결정 11/30)
+  누를 때마다 한 줄 추가, 같은 id의 줄은 칸별로 합침 -> 마지막 값이 유효, 다시 고칠 수 있음
+  라벨 폴더 = 환경변수 GH_LABEL_DIR (파이: /home/sysadmin/gamehikking-labels), 없으면 data/direction12
+  팀 암호: GH_LABEL_PASS_FILE 파일이 있으면 그 내용과 같아야 들어감 (파이 공개 주소용)
+  이름: 주소의 ?who=<이름> 또는 첫 화면에서 입력
+두 단계 (화면 위 선택):
+  1) 방향: 150줄에 상향/하향/조정/기타
+  2) 영향·시기 덧붙이기: 방향을 이미 붙인 줄(기타 제외) 중 앞에서부터 50줄에 영향 부분(여러 개)과 시기를 나중에 추가
+     -> {"id", "영향", "시기"}만 덧붙이므로 이미 붙인 방향은 그대로 유지
 
 실행 (프로젝트 루트):  python3.10 -m streamlit run src/gpt/experiments/label_direction12.py --server.port 8530
+파이 공개: deploy/deploy_label.sh -> https://game.wooki.cloud/label/  /  결과 받기: deploy/pull_labels.sh
 """
+import hmac
 import json
+import os
 import random
+import re
 import sys
 from pathlib import Path
 
@@ -17,10 +29,15 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from direction_rule import rule_direction  # noqa: E402
 
-GOLD = ROOT / "data" / "direction12" / "gold.jsonl"
+LABEL_DIR = Path(os.environ.get("GH_LABEL_DIR") or ROOT / "data" / "direction12")
+PASS_FILE = os.environ.get("GH_LABEL_PASS_FILE")
 TEST_PATCHES = 10
 N_GOLD = 150
+N_DETAIL = 50
 LABELS = {"상향": "더 강해짐", "하향": "더 약해짐", "조정": "섞임·구조 변경", "기타": "성능과 무관(버그·표시·효과음)"}
+ASPECTS = ["피해", "생존", "유지력", "기동성", "군중 제어", "사거리", "운용", "시야·기타"]   # gen_direction12.py와 같게
+ASPECT_HELP = "생존 = 체력·방어·보호막 · 유지력 = 체력·마나 회복 · 기동성 = 이동·돌진 · 운용 = 재사용 대기시간·소모량·편의성"
+TIMINGS = {"초반": "1레벨·기본값·낮은 스킬 레벨", "후반": "레벨당 증가량·높은 스킬 레벨", "전 구간": "어느 때나"}
 
 
 @st.cache_data
@@ -33,47 +50,142 @@ def sample():
     return random.Random(12).sample(lines, N_GOLD)
 
 
+def md(t):
+    """패치 문장을 마크다운에 그대로 보이게: ~(취소선)·*·_·$(수식) 등 특수 문자를 이스케이프"""
+    return re.sub(r"([\\`*_~\[\]<>#|$])", r"\\\1", t)
+
+
 def load_gold():
     if not GOLD.exists():
         return {}
-    return {d["id"]: d for d in map(json.loads, GOLD.read_text(encoding="utf-8").splitlines()) if d.get("id")}
+    gold = {}
+    for d in map(json.loads, GOLD.read_text(encoding="utf-8").splitlines()):
+        if d.get("id"):
+            gold.setdefault(d["id"], {}).update(d)      # 나중 줄이 덧붙이거나 고친 칸만 바꿈
+    return gold
+
+
+def append(d):
+    GOLD.parent.mkdir(parents=True, exist_ok=True)
+    with open(GOLD, "a", encoding="utf-8") as f:
+        f.write(json.dumps(d, ensure_ascii=False) + "\n")
 
 
 def save(x, label):
-    GOLD.parent.mkdir(parents=True, exist_ok=True)
-    with open(GOLD, "a", encoding="utf-8") as f:
-        f.write(json.dumps({"id": x["id"], "patch": x["patch"], "champion": x["champion"], "text": x["text"],
-                            "방향": label, "rule": x["rule"]}, ensure_ascii=False) + "\n")
+    append({"id": x["id"], "patch": x["patch"], "champion": x["champion"], "text": x["text"], "방향": label, "rule": x["rule"]})
 
+
+def save_detail(x, aspects, timing):
+    append({"id": x["id"], "영향": aspects, "시기": timing})
 
 st.set_page_config(page_title="방향 정답 붙이기", layout="centered")
+
+
+def gate():
+    """팀 암호(파일이 있을 때만) -> 이름. 둘 다 통과하면 이름을 돌려줌"""
+    if PASS_FILE and Path(PASS_FILE).exists() and not st.session_state.get("ok"):
+        code = Path(PASS_FILE).read_text(encoding="utf-8").strip()
+        got = st.text_input("팀 암호", type="password")
+        if got and hmac.compare_digest(got.strip(), code):
+            st.session_state.ok = True
+            st.rerun()
+        if got:
+            st.error("암호가 다릅니다.")
+        st.stop()
+    who = re.sub(r"[^가-힣A-Za-z0-9_-]", "", st.query_params.get("who", ""))[:20]
+    if not who:
+        st.markdown("### 패치 변경 방향 정답 붙이기")
+        name = st.text_input("이름 (영문·한글, 사람마다 다르게. 다음에 같은 이름으로 들어오면 이어서 합니다)")
+        if st.button("시작", type="primary", disabled=not name.strip()):
+            st.query_params["who"] = re.sub(r"[^가-힣A-Za-z0-9_-]", "", name)[:20]
+            st.rerun()
+        st.stop()
+    return who
+
+
+WHO = gate()
+GOLD = LABEL_DIR / f"gold_{WHO}.jsonl"
+with st.expander(f"👤 {WHO} · 처음이면 읽어 주세요"):
+    st.markdown(
+        "- 리그 오브 레전드 패치노트의 변경 한 줄을 보고, **그 챔피언이 강해졌는지 약해졌는지** 고릅니다.\n"
+        "- **상향** = 더 강해짐 · **하향** = 더 약해짐 · **조정** = 강해진 면과 약해진 면이 섞이거나 애매함 · "
+        "**기타** = 성능과 무관(버그 수정·시각/음향 효과·툴팁)\n"
+        "- 재사용 대기시간·마나 소모량처럼 **낮을수록 좋은 값은 줄면 상향**입니다. 피해량·지속시간은 늘면 상향.\n"
+        "- 다른 사람의 답은 보이지 않습니다. 같은 줄을 각자 붙여 사람끼리 얼마나 일치하는지도 잽니다. 검색하지 말고 문장만 보고 판단해 주세요.\n"
+        "- 누르는 즉시 저장됩니다. 창을 닫아도 같은 이름으로 다시 들어오면 이어서 나옵니다. 잘못 눌렀으면 '← 방금 것 다시 보기'.\n"
+        f"- 이 주소를 즐겨찾기하면 이름 입력 없이 바로 들어옵니다 (`?who={WHO}`).")
 items = sample()
 gold = load_gold()
-todo = [x for x in items if x["id"] not in gold]
-st.progress(len(gold.keys() & {x["id"] for x in items}) / len(items),
-            text=f"{len(items) - len(todo)} / {len(items)}개 완료")
+mode = st.radio("단계", ["방향", "영향·시기 덧붙이기"], horizontal=True, label_visibility="collapsed")
 
-if "back" in st.session_state and st.session_state.back is not None:
-    x = items[st.session_state.back]
-elif todo:
-    x = todo[0]
-else:
-    st.success("모두 끝났습니다. 고마워요! 채팅에 '정답 다 붙였어'라고 알려 주세요.")
-    st.stop()
 
-st.caption(f"{x['patch'].replace('-', '.')} 패치 · {x['champion']}")
-st.markdown(f"### {x['text']}")
-if x["id"] in gold:
-    st.info(f"지금 정답: {gold[x['id']]['방향']} (다시 누르면 바뀝니다)")
-cols = st.columns(4)
-for col, (lab, desc) in zip(cols, LABELS.items()):
-    if col.button(lab, help=desc, use_container_width=True, key=f"b_{lab}"):
-        save(x, lab)
-        st.session_state.back = None
+def direction_page():
+    todo = [x for x in items if "방향" not in gold.get(x["id"], {})]
+    st.progress((len(items) - len(todo)) / len(items), text=f"{len(items) - len(todo)} / {len(items)}개 완료")
+    if st.session_state.get("back") is not None:
+        x = items[st.session_state.back]
+    elif todo:
+        x = todo[0]
+    else:
+        st.success("방향은 모두 끝났습니다. 고마워요! 채팅에 '정답 다 붙였어'라고 알려 주세요.")
+        return
+    st.caption(f"{x['patch'].replace('-', '.')} 패치 · {md(x['champion'])}")
+    st.markdown(f"### {md(x['text'])}")
+    if "방향" in gold.get(x["id"], {}):
+        st.info(f"지금 정답: {gold[x['id']]['방향']} (다시 누르면 바뀝니다)")
+    cols = st.columns(4)
+    for col, lab in zip(cols, LABELS):
+        if col.button(lab, use_container_width=True, key=f"b_{lab}"):
+            save(x, lab)
+            st.session_state.back = None
+            st.rerun()
+    st.caption("상향 = " + LABELS["상향"] + " · 하향 = " + LABELS["하향"] + " · 조정 = " + LABELS["조정"] + " · 기타 = " + LABELS["기타"])
+    st.caption("낮을수록 좋은 값(재사용 대기시간·소모량)은 줄면 상향. 애매하면 조정.")
+    done = [i for i, it in enumerate(items) if "방향" in gold.get(it["id"], {})]
+    if done and st.button("← 방금 것 다시 보기", type="tertiary"):
+        st.session_state.back = done[-1] if "방향" not in gold.get(x["id"], {}) else \
+            max([i for i in done if items[i]["id"] != x["id"]] or [done[-1]])
         st.rerun()
-st.caption("상향 = " + LABELS["상향"] + " · 하향 = " + LABELS["하향"] + " · 조정 = " + LABELS["조정"] + " · 기타 = " + LABELS["기타"])
-st.caption("낮을수록 좋은 값(재사용 대기시간·소모량)은 줄면 상향. 애매하면 조정.")
-done = [i for i, it in enumerate(items) if it["id"] in gold]
-if done and st.button("← 방금 것 다시 보기", type="tertiary"):
-    st.session_state.back = done[-1] if x["id"] not in gold else max([i for i in done if items[i]["id"] != x["id"]] or [done[-1]])
-    st.rerun()
+
+
+def detail_page():
+    pool = [x for x in items if gold.get(x["id"], {}).get("방향") in ("상향", "하향", "조정")][:N_DETAIL]
+    if not pool:
+        st.info("방향을 먼저 붙여 주세요. 방향을 붙인 줄(기타 제외)에 영향·시기를 덧붙입니다.")
+        return
+    todo = [x for x in pool if "시기" not in gold[x["id"]]]
+    st.progress((len(pool) - len(todo)) / N_DETAIL, text=f"{len(pool) - len(todo)} / {N_DETAIL}개 완료 (방향 붙인 줄 중 앞에서부터)")
+    if st.session_state.get("dback") is not None:
+        x = pool[st.session_state.dback]
+    elif todo:
+        x = todo[0]
+    else:
+        st.success("지금까지 방향을 붙인 줄은 모두 끝났습니다." if len(pool) < N_DETAIL else "영향·시기 50줄 모두 끝났습니다. 고마워요!")
+        return
+    g = gold[x["id"]]
+    st.caption(f"{x['patch'].replace('-', '.')} 패치 · {md(x['champion'])} · 방향: **{g['방향']}**")
+    st.markdown(f"### {md(x['text'])}")
+    if "시기" in g:
+        st.info(f"지금 정답: 영향 {g.get('영향')}, 시기 {g['시기']} (다시 저장하면 바뀝니다)")
+    asp = st.pills("영향 부분 (여러 개 가능)", ASPECTS, selection_mode="multi", default=g.get("영향") or [],
+                   key=f"asp_{x['id']}")
+    st.caption(ASPECT_HELP)
+    st.write("시기를 누르면 저장하고 넘어갑니다")
+    cols = st.columns(3)
+    for col, lab in zip(cols, TIMINGS):
+        if col.button(lab, use_container_width=True, key=f"t_{lab}", disabled=not asp):
+            save_detail(x, list(asp), lab)
+            st.session_state.dback = None
+            st.rerun()
+    st.caption(" · ".join(f"{k} = {v}" for k, v in TIMINGS.items()))
+    done = [i for i, it in enumerate(pool) if "시기" in gold[it["id"]]]
+    if done and st.button("← 방금 것 다시 보기", type="tertiary"):
+        st.session_state.dback = done[-1] if "시기" not in g else \
+            max([i for i in done if pool[i]["id"] != x["id"]] or [done[-1]])
+        st.rerun()
+
+
+if mode == "방향":
+    direction_page()
+else:
+    detail_page()
