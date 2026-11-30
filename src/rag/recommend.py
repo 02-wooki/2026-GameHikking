@@ -82,8 +82,12 @@ def card(it, **extra):
 
 
 def recommend(q):
+    return recommend_for(*parse(q))
+
+
+def recommend_for(mine, enemy=None, pos=None):
+    """내 챔피언·상대·포지션(TOP 등)을 이미 아는 경우 (해석 틀 경로). pos는 POS_WORDS 값 또는 None"""
     champs, items, stats, _ = data()
-    mine, enemy, pos = parse(q)
     if not mine:
         return {"ok": False, "message": "내 챔피언을 찾지 못했습니다. 예: '상대 다리우스, 나 나서스 탑 템트리 추천해줘'"}
     by_pos = stats["champions"].get(mine, {})

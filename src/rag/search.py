@@ -284,8 +284,13 @@ def parse(q):
         P.keywords = []                                        # '탑인데'처럼 라인 말만 남은 경우
     if P.intent == "skill" and not P.slot and not P.keywords:
         P.intent = "overview"                                  # 챔피언 이름만 물은 경우 ('아리', '아리 알려줘', '아리 스킬')
+    auto_patch(P)
+    return P
+
+
+def auto_patch(P):
+    """패치를 안 적은 패치 질문: '질문한 항목(슬롯·키워드)이 마지막으로 바뀐 패치'로 채운다 (해석 틀 경로에서도 씀)"""
     if P.intent == "patch" and P.champion and not P.patch and P.champion in BY_CHAMP:
-        # 패치를 안 적은 경우: '질문한 항목(슬롯·키워드)이 마지막으로 바뀐 패치'
         def hits(r):
             lines = [c for c in r["changes"] if not P.slot or c["slot"] == P.slot]
             kw = sum(any(k in c["text"] for c in lines) for k in P.keywords)

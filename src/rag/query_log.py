@@ -130,22 +130,42 @@ def check(r, rule_best=None):
     return ("suspect" if reasons else "ok"), reasons
 
 
+def check_frame(r, frame):
+    """MiniGPT 해석 틀 경로의 자동 점검 -> (status, reasons)"""
+    reasons = []
+    if r.get("fallback"):
+        reasons.append("대체 경로: " + r["fallback"])
+    if frame.get("범위") != "롤":
+        return ("suspect" if reasons else "ok"), reasons + [f"거절({frame.get('범위')})"]
+    if "템트리" in (frame.get("의도") or []) and not (r.get("builds") or r.get("build")):
+        return "fail", reasons + ["템트리 의도인데 템트리를 만들지 못함"]
+    if not (r.get("answer") or "").strip():
+        return "fail", reasons + ["빈 답"]
+    return ("suspect" if r.get("fallback") else "ok"), reasons
+
+
 def _answer_head(r):
     a = (r.get("answer") or "").strip().splitlines()
     return re.sub(r"[*_]", "", a[0])[:80] if a else ""
 
 
-def record(q, mode, r, session, turn, source="typed", minigpt=False, rule_best=None, known_words=()):
+def record(q, mode, r, session, turn, source="typed", minigpt=False, rule_best=None, known_words=(), frame=None):
     """질문 한 개를 한 줄로 추가하고 그 줄의 id를 돌려준다 (👍/👎 연결용).
     로깅 실패가 서비스를 멈추면 안 되므로 예외는 삼키고 None을 돌려준다."""
     try:
         log_id = uuid.uuid4().hex[:12]
         P = r.get("parsed")
-        understood = bool(P and (P.champion or P.item or P.role or P.patch or P.intent != "free"))
+        understood = bool(P and (P.champion or P.item or P.role or P.patch or P.intent != "free")) or bool(
+            frame and frame.get("범위") == "롤" and (frame.get("챔피언") or frame.get("의도")))
         label, noise = classify(q, known_words, understood)
         best = r.get("best")
         hits = r.get("hits") or []
-        status, reasons = check(r, rule_best) if label == "question" else ("noise", [])
+        if label != "question":
+            status, reasons = "noise", []
+        elif frame:
+            status, reasons = check_frame(r, frame)
+        else:
+            status, reasons = check(r, rule_best)
         row = {
             "id": log_id,
             "ts": datetime.now(KST).isoformat(timespec="seconds"),
@@ -170,6 +190,8 @@ def record(q, mode, r, session, turn, source="typed", minigpt=False, rule_best=N
                 "sources": r.get("sources") or []},
             "check": {"status": status, "reasons": reasons},
             "minigpt": minigpt,
+            "frame": frame,                                 # MiniGPT 해석 틀 (실험 11, 없으면 규칙 해석만 씀)
+            "fallback": r.get("fallback"),
             "intent_gold": None,
         }
         LOG_DIR.mkdir(parents=True, exist_ok=True)

@@ -161,10 +161,22 @@ def load_search(ver):
     import importlib
     import recommend
     import search
+    import frame_answer
     importlib.reload(search)
     importlib.reload(recommend)       # search.answer()가 함수 안에서 import하므로 같이 새로 읽는다
+    importlib.reload(frame_answer)
     search.collection()               # 임베딩 모델·DB를 한 번만 로드
-    return search
+    return search, frame_answer
+
+
+@st.cache_resource
+def load_frame_parser(ver):
+    """실험 11 MiniGPT 질문 해석기 (체크포인트가 없거나 실패하면 규칙 해석으로 돌아간다)"""
+    import importlib
+    import frame_parser as FP
+    importlib.reload(FP)
+    FP._load()
+    return FP
 
 
 @st.cache_resource
@@ -177,7 +189,7 @@ def load_minigpt(ver):
 
 
 try:
-    S = load_search(_mtime(RAG_DIR / "search.py", RAG_DIR / "recommend.py"))
+    S, FA = load_search(_mtime(RAG_DIR / "search.py", RAG_DIR / "recommend.py", RAG_DIR / "frame_answer.py"))
 except Exception as ex:
     st.error(f"검색 인덱스를 불러오지 못했습니다. src/rag/build_index.py를 먼저 실행한 뒤 새로고침하세요.\n\n{ex}")
     st.stop()
@@ -220,17 +232,27 @@ def source_label(url):
 
 def run_query(q, mode, source="typed"):
     """검색 + (켜져 있으면) MiniGPT 비교 정보까지 계산해 한 턴으로 묶고, 질문 로그(logs/queries.jsonl)에 남긴다."""
-    r = S.answer(q, mode=mode, selector=M.select if M else None)
+    frame = None
+    if FP:                                # MiniGPT 해석 -> 틀로 답 (앞 질문의 틀을 넘겨 이어지는 질문도 해석)
+        try:
+            prev = next((t.get("frame") for t in reversed(turns) if t.get("frame")), None) if turns else None
+            frame = FP.interpret(q, prev)
+        except Exception as ex:           # noqa: BLE001  해석기가 실패하면 규칙으로
+            print(f"[frame_parser] 해석 실패: {ex}")
+    if frame:
+        r = FA.answer(q, frame, mode=mode, selector=M.select if M else None)
+    else:
+        r = S.answer(q, mode=mode, selector=M.select if M else None)
     mg = mg_note = rule_best = None
-    if M and M.applies(r["parsed"], r["hits"]):
+    if M and r.get("parsed") and r.get("hits") and M.applies(r["parsed"], r["hits"]):
         mg = M.hit_scores(r["parsed"], r["hits"])
         rule_best = S.rule_select(r["parsed"], r["hits"])
         mg_note = f"MiniGPT가 {r['best'] + 1}번 줄을 골랐습니다 (일치 확률 {mg[r['best']]:.2f})."
     elif M:
         mg_note = "이 질문은 MiniGPT 적용 대상이 아니라 규칙 기반으로 골랐습니다 (후보 1개 또는 학습하지 않은 질문 종류)."
     log_id = QL.record(q, mode, r, session=st.session_state.log_session, turn=len(turns), source=source,
-                       minigpt=bool(M), rule_best=rule_best)
-    return {"q": q, "mode": mode, "r": r, "mg": mg, "mg_note": mg_note, "log_id": log_id}
+                       minigpt=bool(M), rule_best=rule_best, frame=frame)
+    return {"q": q, "mode": mode, "r": r, "mg": mg, "mg_note": mg_note, "log_id": log_id, "frame": frame}
 
 
 def on_vote(log_id):
@@ -343,9 +365,10 @@ def render_answer(t, i, last=False):
             st.markdown(f'<div class="gh-sub">조합 재료</div><div class="gh-row">{"".join(parts)}</div>',
                         unsafe_allow_html=True)
 
-        if r.get("build"):
-            row = "".join(item_html(c, k) for k, c in enumerate(r["build"]["order"], 1))
-            st.markdown(f'<div class="gh-sub">구매 순서</div><div class="gh-row">{row}</div>', unsafe_allow_html=True)
+        for b in (r.get("builds") or ([r["build"]] if r.get("build") else [])):   # 맞대결이면 양쪽 템트리
+            row = "".join(item_html(c, k) for k, c in enumerate(b["order"], 1))
+            who = f' · {e(b["mine"])}' + (f' (상대 {e(b["enemy"])})' if b.get("enemy") else "") if len(r.get("builds") or []) > 1 else ""
+            st.markdown(f'<div class="gh-sub">구매 순서{who}</div><div class="gh-row">{row}</div>', unsafe_allow_html=True)
 
         if r["sources"]:
             # st.markdown은 링크 안의 URL 글자를 다시 자동 링크로 바꿔 도장이 깨지므로 st.html로 그린다
@@ -364,26 +387,33 @@ def render_answer(t, i, last=False):
 
     if show_debug:
         P = r["parsed"]
-        with st.expander("질문을 이렇게 해석했어요"):
-            st.json({"의도": P.intent, "챔피언": P.champion, "아이템": P.item,
-                     "패치": P.patch and S.patch_label(P.patch), "패치 자동(최신 변경)": P.patch_auto,
-                     "슬롯": P.slot, "역할군": P.role, "변경 이유 질문": P.why, "키워드": P.keywords,
-                     "완화한 조건": r["relaxed"]})
+        if t.get("frame"):
+            with st.expander("MiniGPT가 질문을 이렇게 해석했어요"):
+                st.json(t["frame"])
+                if r.get("fallback"):
+                    st.caption(f"대체 경로: {r['fallback']}")
+        if P is not None:
+            with st.expander("규칙 기반 검색 조건" if t.get("frame") else "질문을 이렇게 해석했어요"):
+                st.json({"의도": P.intent, "챔피언": P.champion, "아이템": P.item,
+                         "패치": P.patch and S.patch_label(P.patch), "패치 자동(최신 변경)": P.patch_auto,
+                         "슬롯": P.slot, "역할군": P.role, "변경 이유 질문": P.why, "키워드": P.keywords,
+                         "완화한 조건": r["relaxed"]})
         if t["mg_note"]:
             st.caption(t["mg_note"])
         mg = t["mg"]
-        with st.expander(f"검색된 근거 {len(r['hits'])}개"):
-            rows = []
-            for j, h in enumerate(r["hits"][:15]):
-                m = h["meta"]
-                best = j == r["best"]
-                tags = "".join(f'<span class="gh-tag">{e(str(x))}</span>' for x in (m.get("patch"), m.get("slot")) if x)
-                rows.append(f'<div class="gh-hit{" best" if best else ""}"><div class="m">'
-                            f'<b>{"선택됨 " if best else ""}{j + 1}. {e(str(m.get("type")))}, '
-                            f'{e(str(m.get("champion", m.get("name", ""))))}</b>{tags} 거리 {h["dist"]}'
-                            f'{f" · MiniGPT {mg[j]:.2f}" if mg else ""}</div>'
-                            f'<div class="t">{e(h["text"][:300])}</div></div>')
-            st.markdown("".join(rows), unsafe_allow_html=True)
+        if r["hits"]:
+            with st.expander(f"검색된 근거 {len(r['hits'])}개"):
+                rows = []
+                for j, h in enumerate(r["hits"][:15]):
+                    m = h["meta"]
+                    best = j == r["best"]
+                    tags = "".join(f'<span class="gh-tag">{e(str(x))}</span>' for x in (m.get("patch"), m.get("slot")) if x)
+                    rows.append(f'<div class="gh-hit{" best" if best else ""}"><div class="m">'
+                                f'<b>{"선택됨 " if best else ""}{j + 1}. {e(str(m.get("type")))}, '
+                                f'{e(str(m.get("champion", m.get("name", ""))))}</b>{tags} 거리 {h["dist"]}'
+                                f'{f" · MiniGPT {mg[j]:.2f}" if mg else ""}</div>'
+                                f'<div class="t">{e(h["text"][:300])}</div></div>')
+                st.markdown("".join(rows), unsafe_allow_html=True)
 
     render_legal(i, last)
 
@@ -394,6 +424,15 @@ typed = st.chat_input("챔피언, 스킬, 아이템, 패치를 물어보세요")
 # 입력창 바로 아래 옵션 줄 (st.bottom: 입력창과 함께 화면 아래에 고정되는 영역)
 with st.bottom, st.container(key="opts", horizontal=True, gap="medium", vertical_alignment="center"):
     show_debug = st.toggle("검색 근거 보기", value=True, key="opt_debug")
+    use_frame = st.toggle("MiniGPT 질문 해석", value=True, key="opt_frame",
+                          help="직접 학습한 MiniGPT가 질문의 범위·의도·챔피언 역할(나/상대/맞대결)을 해석하고, "
+                               "의도마다 근거를 모아 답합니다. 끄면 예전 규칙 기반 해석을 씁니다.")
+    FP = None
+    if use_frame:
+        try:
+            FP = load_frame_parser(_mtime(GPT_DIR / "frame_parser.py", GPT_DIR / "frame_model.py"))
+        except Exception as ex:
+            st.caption(":orange[MiniGPT 해석기를 불러오지 못해 규칙 기반으로 해석합니다]", help=str(ex))
     use_minigpt = st.toggle("MiniGPT로 근거 고르기 (실험)", value=False, key="opt_minigpt",
                             help="검색된 후보 줄 중 답이 되는 줄을 규칙 대신 직접 학습한 MiniGPT가 고릅니다. "
                                  "스킬·패치 변경·기본 능력치 질문에서 후보가 2개 이상일 때만 적용됩니다.")
