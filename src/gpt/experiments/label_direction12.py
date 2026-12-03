@@ -11,6 +11,7 @@
   학습 구간(평가 10개 패치 제외)에서 규칙 v2가 못 하는 줄 200 + 규칙이 하는 줄(기타 제외) 100, 무작위(13)
   한 줄에 방향 -> (기타가 아니면) 영향·시기까지 한 번에. 저장: <라벨 폴더>/train_<이름>.jsonl
   두 사람이 나눠 붙임: 누가 붙였든 붙인 줄은 다른 사람 화면에서 건너뜀 (같은 줄을 둘이 동시에 보면 둘 다 저장될 수 있음 -> 합칠 때 처리)
+  '모르겠어요': 한 명이 넘긴 줄은 다른 사람에게 나오고, 두 사람 모두 넘기면 빠짐 (그 줄은 규칙·선생님 라벨)
 정답 150줄 두 단계 (화면 위 선택):
   1) 방향: 150줄에 상향/하향/조정/기타
   2) 영향·시기 덧붙이기: 방향을 이미 붙인 줄(기타 제외) 중 앞에서부터 50줄에 영향 부분(여러 개)과 시기를 나중에 추가
@@ -103,13 +104,20 @@ def slot_of():
 
 
 def load_train_all():
-    """모든 사람의 train_*.jsonl -> {id: {칸..., "who"}} (나중 줄이 칸별로 덮어씀)"""
-    got = {}
+    """모든 사람의 train_*.jsonl -> ({id: {칸..., "who"}}, {id: 넘긴 사람들})
+    '모르겠어요'는 라벨과 따로 센다: 한 명이 넘긴 줄은 다른 사람에게 계속 나오고, 두 사람 모두 넘겨야 빠진다"""
+    got, skips = {}, {}
     for f in sorted(LABEL_DIR.glob("train_*.jsonl")):
+        who = f.stem[6:]
         for d in map(json.loads, f.read_text(encoding="utf-8").splitlines()):
-            if d.get("id"):
-                got.setdefault(d["id"], {}).update(d, who=f.stem[6:])
-    return got
+            if not d.get("id"):
+                continue
+            if d.get("모름"):
+                skips.setdefault(d["id"], set()).add(who)
+            else:
+                got.setdefault(d["id"], {}).update(d, who=who)
+                skips.get(d["id"], set()).discard(who)       # 넘겼다가 다시 와서 붙인 경우
+    return got, skips
 
 
 def md(t):
@@ -189,21 +197,27 @@ mode = st.radio("단계", ["학습용 300줄", "정답: 방향", "정답: 영향
 
 def train_page():
     titems = train_sample()
-    got = load_train_all()
-    done = lambda x: got.get(x["id"], {}).get("모름") or (
-        "방향" in got.get(x["id"], {}) and (got[x["id"]]["방향"] == "기타" or "시기" in got[x["id"]]))
-    todo = [x for x in titems if not done(x)]
-    mine = sum(1 for v in got.values() if v.get("who") == WHO)
-    st.progress((len(titems) - len(todo)) / len(titems),
-                text=f"둘이 합쳐 {len(titems) - len(todo)} / {len(titems)}줄 · 내가 붙인 줄 {mine}")
-    st.caption("두 사람이 나눠 붙입니다. 다른 사람이 붙인 줄은 건너뜁니다. 한 사람이 150줄쯤 하면 끝나요.")
+    got, skips = load_train_all()
+    labeled = lambda x: "방향" in got.get(x["id"], {}) and (got[x["id"]]["방향"] == "기타" or "시기" in got[x["id"]])
+    both_skipped = lambda x: len(skips.get(x["id"], ())) >= 2
+    done = lambda x: labeled(x) or both_skipped(x)
+    todo = [x for x in titems if not done(x) and WHO not in skips.get(x["id"], ())]
+    finished = sum(done(x) for x in titems)
+    mine = sum(1 for x in titems if labeled(x) and got[x["id"]].get("who") == WHO)
+    my_skip = sum(1 for x in titems if WHO in skips.get(x["id"], ()) and not done(x))
+    st.progress(finished / len(titems), text=f"둘이 합쳐 {finished} / {len(titems)}줄 · 내가 붙인 줄 {mine}"
+                + (f" · 내가 넘겨 상대 차례인 줄 {my_skip}" if my_skip else ""))
+    st.caption("두 사람이 나눠 붙입니다. 다른 사람이 붙인 줄은 건너뜁니다. 한 사람이 넘긴 줄은 다른 사람에게 나오고, 둘 다 넘기면 빠집니다.")
     if st.session_state.get("tback"):
         x = next(it for it in titems if it["id"] == st.session_state.tback)
     elif todo:
         x = todo[0]
+    elif finished < len(titems):
+        st.info(f"내 차례인 줄은 다 했어요. 남은 {len(titems) - finished}줄은 내가 넘긴 줄이라 다른 사람 차례입니다.")
+        return
     else:
-        skipped = sum(1 for v in got.values() if v.get("모름") and "방향" not in v)
-        st.success(f"300줄 모두 끝났습니다 (모르겠어요 {skipped}줄). 고마워요! 채팅에 '학습용 다 붙였어'라고 알려 주세요.")
+        st.success(f"300줄 모두 끝났습니다 (둘 다 넘긴 줄 {sum(both_skipped(x) for x in titems)}줄). "
+                   "고마워요! 채팅에 '학습용 다 붙였어'라고 알려 주세요.")
         return
     cur = got.get(x["id"], {})
     info, roles = skill_info()
@@ -214,6 +228,8 @@ def train_page():
         st.caption(f"💡 이 스킬({md(sk[0])}): {md(sk[1][:300])}")
     with st.expander("📖 용어 풀이 (롤을 잘 몰라도 돼요)"):
         st.markdown(GLOSSARY)
+    if len(skips.get(x["id"], ())) == 1 and WHO not in skips[x["id"]]:
+        st.caption("다른 사람이 '모르겠어요'로 넘긴 줄이에요.")
     if cur.get("방향"):
         st.info(f"지금 저장된 답: {cur['방향']}" + (f" · 영향 {cur.get('영향')} · 시기 {cur['시기']}" if "시기" in cur else "")
                 + " (다시 고르면 바뀝니다)")
@@ -251,7 +267,7 @@ def train_page():
         st.session_state.tback = None
         st.rerun()
     st.caption("찍어서 붙이면 오히려 학습이 나빠져요. 헷갈리면 건너뛰어도 괜찮아요 (그 줄은 AI 라벨을 씁니다).")
-    mine_ids = [it["id"] for it in titems if got.get(it["id"], {}).get("who") == WHO and done(it)]
+    mine_ids = [it["id"] for it in titems if got.get(it["id"], {}).get("who") == WHO and labeled(it)]
     if mine_ids and st.button("← 내가 방금 붙인 것 다시 보기", type="tertiary"):
         prev = [i for i in mine_ids if i != x["id"]]
         st.session_state.tback = (prev or mine_ids)[-1]
