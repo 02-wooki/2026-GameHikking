@@ -23,7 +23,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from direction_rule import nums  # noqa: E402
+from direction_rule import num_hint  # noqa: E402  (학생 MiniGPT 입력과 같은 숫자 요약)
 
 ROOT = Path(__file__).resolve().parents[3]
 MODEL = "exaone3.5:7.8b"
@@ -67,22 +67,6 @@ EXAMPLES = [
     ("요릭", "기본 지속 효과 - 영혼의 길잡이: 공격력: 4~90 (레벨에 따라) (+총공격력의 20%) ⇒ 15~75 (레벨에 따라) (+추가 공격력의 20%)", "조정",
      ["피해"], "전 구간", "초반은 강해지고 후반은 약해짐"),
 ]
-
-
-def num_hint(c):
-    """앞뒤 숫자를 같은 자리끼리 센 요약 (방향은 말하지 않음: 어느 쪽이 좋은지는 선생님이 칸의 뜻을 보고 판단)
-    시범 30줄·pilot2에서 레벨별로 오르고 내림이 섞인 줄(니코 W, 클레드 R)을 한쪽으로 판정하던 문제 보강.
-    MiniGPT 학생에게도 같은 요약을 입력으로 넣는다 (서비스에서도 코드로 똑같이 만들 수 있음)"""
-    if not c or c.get("before") is None or c.get("after") is None:
-        return ""
-    a, b = nums(c["before"]), nums(c["after"])
-    if not a or not b:
-        return ""
-    if len(a) != len(b):
-        return f"숫자: 앞 {len(a)}개·뒤 {len(b)}개라 자리끼리 비교 못 함"
-    up = sum(y > x for x, y in zip(a, b))
-    down = sum(y < x for x, y in zip(a, b))
-    return f"숫자(같은 자리끼리): 늘어남 {up} · 줄어듦 {down} · 같음 {len(a) - up - down}"
 
 
 def change_of(champ, text):

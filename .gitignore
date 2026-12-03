@@ -46,3 +46,4 @@ data/direction12/raw/
 # 실험 12 사람 정답 (라벨러 이름 포함, 커밋하지 않음)
 data/direction12/gold_*.jsonl
 data/direction12/backup/
+data/direction12/*.jsonl
