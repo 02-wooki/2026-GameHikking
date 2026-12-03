@@ -180,3 +180,67 @@ if __name__ == "__main__":
     print(f"변경 줄 {len(lines)}개 -> 규칙 판정:", {k or "판정 못 함": v for k, v in got.most_common()})
     why = Counter(rule_direction(c)[1] for c in lines if rule_direction(c)[0] is None)
     print("판정 못 한 이유:", dict(why.most_common()))
+
+
+# ---------------- 영향·시기 규칙 (12/3) ----------------
+# 칸 이름과 숫자 모양만 보고 정한다. 근거는 라벨러 화면의 설명(ASPECT_HELP·TIMINGS)과 학습 구간 줄 — 정답 150줄은 보지 않음.
+# 못 정하면 None -> 선생님/MiniGPT 값을 쓴다.
+ASPECT_KW = [
+    ("군중 제어", r"둔화|기절|속박|띄워|공중|공포|도발|침묵|매혹|끌어|밀어|넉백|수면|변이|제압|무력화"),
+    ("유지력", r"회복|재생|흡혈|생명력 흡수|^기본 마나$|^마나 증가량$"),
+    ("생존", r"체력|방어력|마법 저항력|보호막|받는 피해|피해 감소|강인함"),
+    ("기동성", r"이동 속도|돌진|도약|대시|순간이동|점멸"),
+    ("사거리", r"사거리"),
+    ("운용", r"재사용 대기시간|소모량|^마나$|^기력$|충전|중첩 유지"),
+    ("피해", r"피해|공격력|주문력 계수|계수|치명타|공격 속도"),
+]
+
+
+def aspect_rule(c):
+    """칸 이름의 낱말로 영향 1~2개. 회복·재생 칸의 '체력'은 생존이 아니라 유지력"""
+    f = c.get("field") or ""
+    if not f or f in ("신규", "[신규]", "변경", "작동 체계"):
+        return None
+    hit = [a for a, kw in ASPECT_KW if re.search(kw, f)]
+    if "유지력" in hit and "생존" in hit:
+        hit.remove("생존")
+    if "피해" in hit and any(a in hit for a in ("생존", "유지력")) and re.search(r"받는 피해|피해 감소|피해량의 .*회복", f):
+        hit.remove("피해")
+    return hit[:2] or None
+
+
+def timing_rule(c):
+    """기본 능력치: 기본값 -> 초반, 레벨당 증가량 -> 후반.
+    스킬·레벨별 값: 1레벨 값만 바뀌면(끝 값 같음) 초반, 끝 값만 바뀌면 후반, 둘 다면 바뀐 비율이 3배 이상 큰 쪽, 비슷하면 전 구간.
+    값 하나짜리 계수 변경 -> 전 구간. 그 밖은 None"""
+    f, text = c.get("field") or "", c.get("text") or ""
+    if "기본 능력치" in text.split(":")[0]:
+        if re.search(r"증가량|성장", f):
+            return "후반"
+        if re.match(r"기본 |^(체력|마나|방어력|마법 저항력|공격력|이동 속도|사거리|체력 재생|마나 재생)$", f):
+            return "초반"
+    if c.get("before") is None or c.get("after") is None:
+        return None
+    clean = lambda s: PAREN.sub(" ", re.sub(r"(?<=\d),(?=\d{3})", "", s))
+    for x, y in zip(SEQ.findall(clean(c["before"])), SEQ.findall(clean(c["after"]))):
+        a, b = _seq_nums(x), _seq_nums(y)
+        if len(a) == 1 and len(b) > 1:
+            a = a * len(b)
+        elif len(b) == 1 and len(a) > 1:
+            b = b * len(a)
+        if len(a) != len(b) or len(a) < 2:
+            continue
+        rel = [abs(q - p) / max(abs(p), 1e-9) for p, q in zip(a, b)]
+        if not any(rel):
+            continue
+        first, last = rel[0], rel[-1]                  # 1레벨(낮은 스킬 레벨) 쪽과 최고 레벨 쪽의 바뀐 비율
+        if first and not last:
+            return "초반"
+        if last and not first:
+            return "후반"
+        if max(first, last) / min(first, last) >= 3:
+            return "초반" if first > last else "후반"
+        return "전 구간"
+    if re.search(r"계수|의 \d", (c.get("before") or "") + (c.get("after") or "")):
+        return "전 구간"
+    return None
