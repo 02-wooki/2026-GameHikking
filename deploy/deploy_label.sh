@@ -3,6 +3,7 @@
 # 프로젝트 루트에서: bash deploy/deploy_label.sh   (먼저 커밋·푸시되어 있어야 함, sudo 비밀번호는 직접 입력)
 #   1) git pull  2) patch_notes.jsonl이 맥과 같은지 확인 (다르면 150줄 표본이 달라짐)  3) 라벨 폴더·팀 암호
 #   4) 맥에서 붙인 정답을 파이로 (파이에 없는 것만)  5) systemd 등록·재시작
+#   12/3: 같은 화면에 "학습용 300줄" 묶음 추가 (train_<이름>.jsonl, pull_labels.sh로 함께 받음)
 # nginx(CloudPanel Vhost)에 /label/ 규칙은 한 번만 직접 추가 — 아래 마지막 안내 참고
 set -euo pipefail
 

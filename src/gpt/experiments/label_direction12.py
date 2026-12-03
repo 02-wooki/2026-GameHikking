@@ -7,7 +7,11 @@
   라벨 폴더 = 환경변수 GH_LABEL_DIR (파이: /home/sysadmin/gamehikking-labels), 없으면 data/direction12
   팀 암호: GH_LABEL_PASS_FILE 파일이 있으면 그 내용과 같아야 들어감 (파이 공개 주소용)
   이름: 주소의 ?who=<이름> 또는 첫 화면에서 입력
-두 단계 (화면 위 선택):
+학습용 300줄 (12/3 추가, 사용자 결정 '영향·시기 정확도 + 사람 라벨링'):
+  학습 구간(평가 10개 패치 제외)에서 규칙 v2가 못 하는 줄 200 + 규칙이 하는 줄(기타 제외) 100, 무작위(13)
+  한 줄에 방향 -> (기타가 아니면) 영향·시기까지 한 번에. 저장: <라벨 폴더>/train_<이름>.jsonl
+  두 사람이 나눠 붙임: 누가 붙였든 붙인 줄은 다른 사람 화면에서 건너뜀 (같은 줄을 둘이 동시에 보면 둘 다 저장될 수 있음 -> 합칠 때 처리)
+정답 150줄 두 단계 (화면 위 선택):
   1) 방향: 150줄에 상향/하향/조정/기타
   2) 영향·시기 덧붙이기: 방향을 이미 붙인 줄(기타 제외) 중 앞에서부터 50줄에 영향 부분(여러 개)과 시기를 나중에 추가
      -> {"id", "영향", "시기"}만 덧붙이므로 이미 붙인 방향은 그대로 유지
@@ -34,6 +38,7 @@ PASS_FILE = os.environ.get("GH_LABEL_PASS_FILE")
 TEST_PATCHES = 10
 N_GOLD = 150
 N_DETAIL = 50
+N_TRAIN_MISS, N_TRAIN_RULE = 200, 100
 LABELS = {"상향": "더 강해짐", "하향": "더 약해짐", "조정": "섞임·구조 변경", "기타": "성능과 무관(버그·표시·효과음)"}
 ASPECTS = ["피해", "생존", "유지력", "기동성", "군중 제어", "사거리", "운용", "시야·기타"]   # gen_direction12.py와 같게
 ASPECT_HELP = "생존 = 체력·방어·보호막 · 유지력 = 체력·마나 회복 · 기동성 = 이동·돌진 · 운용 = 재사용 대기시간·소모량·편의성"
@@ -48,6 +53,31 @@ def sample():
     lines = [{"id": f"{r['id']}#{i}", "patch": r["patch"], "champion": r["champion"], "text": c["text"],
               "rule": rule_direction(c)[0]} for r in rows if r["patch"] in test for i, c in enumerate(r["changes"])]
     return random.Random(12).sample(lines, N_GOLD)
+
+
+@st.cache_data
+def train_sample():
+    rows = [json.loads(l) for l in open(ROOT / "data" / "processed" / "patch_notes.jsonl", encoding="utf-8")]
+    order = {r["patch"]: r["patch_order"] for r in rows}
+    test = set(sorted(order, key=order.get)[-TEST_PATCHES:])
+    lines = [{"id": f"{r['id']}#{i}", "patch": r["patch"], "champion": r["champion"], "text": c["text"],
+              "rule": rule_direction(c)[0]} for r in rows if r["patch"] not in test for i, c in enumerate(r["changes"])]
+    rng = random.Random(13)
+    miss = rng.sample([x for x in lines if x["rule"] is None], N_TRAIN_MISS)
+    ruled = rng.sample([x for x in lines if x["rule"] not in (None, "기타")], N_TRAIN_RULE)
+    out = miss + ruled
+    rng.shuffle(out)
+    return out
+
+
+def load_train_all():
+    """모든 사람의 train_*.jsonl -> {id: {칸..., "who"}} (나중 줄이 칸별로 덮어씀)"""
+    got = {}
+    for f in sorted(LABEL_DIR.glob("train_*.jsonl")):
+        for d in map(json.loads, f.read_text(encoding="utf-8").splitlines()):
+            if d.get("id"):
+                got.setdefault(d["id"], {}).update(d, who=f.stem[6:])
+    return got
 
 
 def md(t):
@@ -111,12 +141,75 @@ with st.expander(f"👤 {WHO} · 처음이면 읽어 주세요"):
         "- **상향** = 더 강해짐 · **하향** = 더 약해짐 · **조정** = 강해진 면과 약해진 면이 섞이거나 애매함 · "
         "**기타** = 성능과 무관(버그 수정·시각/음향 효과·툴팁)\n"
         "- 재사용 대기시간·마나 소모량처럼 **낮을수록 좋은 값은 줄면 상향**입니다. 피해량·지속시간은 늘면 상향.\n"
-        "- 다른 사람의 답은 보이지 않습니다. 같은 줄을 각자 붙여 사람끼리 얼마나 일치하는지도 잽니다. 검색하지 말고 문장만 보고 판단해 주세요.\n"
+        "- **지금 할 것은 '학습용 300줄'** 입니다 (정답 150줄은 끝남). 방향을 고르고, 기타가 아니면 영향 부분(여러 개)과 시기까지 고르면 저장됩니다. "
+        "두 사람이 나눠 붙이므로 다른 사람이 붙인 줄은 나오지 않습니다.\n"
+        "- 영향 = 이 변경이 챔피언의 어떤 면을 바꾸는지 (피해량 → 피해, 체력·방어력·보호막 → 생존, 체력·마나 회복 → 유지력, 이동·돌진 → 기동성, "
+        "기절·둔화 등 → 군중 제어, 재사용 대기시간·소모량·편의성 → 운용). 시기 = 그 효과가 크게 느껴지는 때 "
+        "(기본값·1레벨·낮은 스킬 레벨 → 초반, 레벨당 증가량·높은 스킬 레벨 → 후반, 고르게 → 전 구간).\n"
+        "- 검색하지 말고 문장만 보고 판단해 주세요.\n"
         "- 누르는 즉시 저장됩니다. 창을 닫아도 같은 이름으로 다시 들어오면 이어서 나옵니다. 잘못 눌렀으면 '← 방금 것 다시 보기'.\n"
         f"- 이 주소를 즐겨찾기하면 이름 입력 없이 바로 들어옵니다 (`?who={WHO}`).")
 items = sample()
 gold = load_gold()
-mode = st.radio("단계", ["방향", "영향·시기 덧붙이기"], horizontal=True, label_visibility="collapsed")
+TRAIN = LABEL_DIR / f"train_{WHO}.jsonl"
+mode = st.radio("단계", ["학습용 300줄", "정답: 방향", "정답: 영향·시기"], horizontal=True, label_visibility="collapsed")
+
+
+def train_page():
+    titems = train_sample()
+    got = load_train_all()
+    done = lambda x: "방향" in got.get(x["id"], {}) and (got[x["id"]]["방향"] == "기타" or "시기" in got[x["id"]])
+    todo = [x for x in titems if not done(x)]
+    mine = sum(1 for v in got.values() if v.get("who") == WHO)
+    st.progress((len(titems) - len(todo)) / len(titems),
+                text=f"둘이 합쳐 {len(titems) - len(todo)} / {len(titems)}줄 · 내가 붙인 줄 {mine}")
+    st.caption("두 사람이 나눠 붙입니다. 다른 사람이 붙인 줄은 건너뜁니다. 한 사람이 150줄쯤 하면 끝나요.")
+    if st.session_state.get("tback"):
+        x = next(it for it in titems if it["id"] == st.session_state.tback)
+    elif todo:
+        x = todo[0]
+    else:
+        st.success("300줄 모두 끝났습니다. 고마워요! 채팅에 '학습용 다 붙였어'라고 알려 주세요.")
+        return
+    cur = got.get(x["id"], {})
+    st.caption(f"{x['patch'].replace('-', '.')} 패치 · {md(x['champion'])}")
+    st.markdown(f"### {md(x['text'])}")
+    if cur.get("방향"):
+        st.info(f"지금 저장된 답: {cur['방향']}" + (f" · 영향 {cur.get('영향')} · 시기 {cur['시기']}" if "시기" in cur else "")
+                + " (다시 고르면 바뀝니다)")
+    pick = st.session_state.get(f"tdir_{x['id']}")
+    cols = st.columns(4)
+    for col, lab in zip(cols, LABELS):
+        if col.button(lab, use_container_width=True, key=f"tb_{lab}", type="primary" if pick == lab else "secondary"):
+            if lab == "기타":
+                with open(TRAIN, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"id": x["id"], "patch": x["patch"], "champion": x["champion"], "text": x["text"],
+                                        "방향": "기타", "영향": [], "시기": "", "rule": x["rule"]}, ensure_ascii=False) + "\n")
+                st.session_state.tback = None
+            else:
+                st.session_state[f"tdir_{x['id']}"] = lab
+            st.rerun()
+    st.caption("상향 = " + LABELS["상향"] + " · 하향 = " + LABELS["하향"] + " · 조정 = " + LABELS["조정"] + " · 기타 = " + LABELS["기타"]
+               + " · 낮을수록 좋은 값(재사용 대기시간·소모량)은 줄면 상향")
+    if pick:
+        asp = st.pills("영향 부분 (여러 개 가능)", ASPECTS, selection_mode="multi", default=cur.get("영향") or [],
+                       key=f"tasp_{x['id']}")
+        st.caption(ASPECT_HELP)
+        st.write(f"방향 **{pick}** · 시기를 누르면 저장하고 넘어갑니다")
+        tc = st.columns(3)
+        for col, lab in zip(tc, TIMINGS):
+            if col.button(lab, use_container_width=True, key=f"tt_{lab}", disabled=not asp):
+                with open(TRAIN, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"id": x["id"], "patch": x["patch"], "champion": x["champion"], "text": x["text"],
+                                        "방향": pick, "영향": list(asp), "시기": lab, "rule": x["rule"]}, ensure_ascii=False) + "\n")
+                st.session_state.tback = None
+                st.rerun()
+        st.caption(" · ".join(f"{k} = {v}" for k, v in TIMINGS.items()))
+    mine_ids = [it["id"] for it in titems if got.get(it["id"], {}).get("who") == WHO and done(it)]
+    if mine_ids and st.button("← 내가 방금 붙인 것 다시 보기", type="tertiary"):
+        prev = [i for i in mine_ids if i != x["id"]]
+        st.session_state.tback = (prev or mine_ids)[-1]
+        st.rerun()
 
 
 def direction_page():
@@ -185,7 +278,9 @@ def detail_page():
         st.rerun()
 
 
-if mode == "방향":
+if mode == "학습용 300줄":
+    train_page()
+elif mode == "정답: 방향":
     direction_page()
 else:
     detail_page()
