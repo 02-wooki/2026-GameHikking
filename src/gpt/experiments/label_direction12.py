@@ -70,6 +70,38 @@ def train_sample():
     return out
 
 
+GLOSSARY = """
+- **A/B/C/D/E** (예: 60/85/110/135/160): 스킬 레벨 1~5일 때 값. 3개면 궁극기 레벨 1~3. 앞 숫자 = 초반, 뒤 숫자 = 후반
+- **(+주문력의 X%) / (+추가 공격력의 X%)** = 계수: 아이템을 살수록 붙는 추가 피해. X가 커지면 상향, 후반에 크게 느껴짐
+- **재사용 대기시간**: 스킬을 다시 쓸 때까지 기다리는 시간 → **줄면 상향** · **마나 소모량 / 마나 / 기력**(스킬 줄): 쓸 때 드는 비용 → **줄면 상향**
+- **기본 체력·기본 방어력·기본 공격력** (기본 능력치): 1레벨 값 → 초반 · **체력 증가량·방어력 증가량**: 레벨업마다 느는 양 → 후반
+- **방어력 감소 / 마법 저항력 감소**: 적의 방어를 깎는 효과 → 높으면 상향 · **받는 피해량 감소**: 내가 받는 피해를 줄임 → 높으면 상향
+- **둔화·기절·속박·띄워 올리기·공포·도발·침묵**: 적을 느리게 하거나 못 움직이게 함 (= 군중 제어). 세지거나 길어지면 상향
+- **몬스터 대상 / 미니언 대상**: 정글 몬스터·미니언에게만 적용 (정글·라인 정리 속도). 높으면 상향
+- **보호막 흡수량**: 막아 주는 피해량 (생존) · **체력 회복량·재생**: 체력을 채우는 양 (유지력)
+- **적중 시**: 맞혔을 때 · **기본 공격**: 평타 · **치명타**: 확률로 더 세게 때림 · **사거리**: 닿는 거리
+- 값이 오르면서 다른 값이 내리거나, 작동 방식만 바뀌면 → **조정**. 그래도 모르겠으면 **모르겠어요** (찍지 않기)
+"""
+
+
+@st.cache_data
+def skill_info():
+    """(챔피언, 슬롯) -> (스킬 이름, 설명), 챔피언 -> 역할 (Data Dragon)"""
+    info, roles = {}, {}
+    for l in open(ROOT / "data" / "processed" / "champions.jsonl", encoding="utf-8"):
+        c = json.loads(l)
+        roles[c["name"]] = " · ".join(c.get("roles") or [])
+        for sk in c["skills"]:
+            info[(c["name"], "기본 지속 효과" if sk["slot"] == "패시브" else sk["slot"])] = (sk["name"], sk["description"])
+    return info, roles
+
+
+@st.cache_data
+def slot_of():
+    rows = [json.loads(l) for l in open(ROOT / "data" / "processed" / "patch_notes.jsonl", encoding="utf-8")]
+    return {f"{r['id']}#{i}": c.get("slot") for r in rows for i, c in enumerate(r["changes"])}
+
+
 def load_train_all():
     """모든 사람의 train_*.jsonl -> {id: {칸..., "who"}} (나중 줄이 칸별로 덮어씀)"""
     got = {}
@@ -158,7 +190,8 @@ mode = st.radio("단계", ["학습용 300줄", "정답: 방향", "정답: 영향
 def train_page():
     titems = train_sample()
     got = load_train_all()
-    done = lambda x: "방향" in got.get(x["id"], {}) and (got[x["id"]]["방향"] == "기타" or "시기" in got[x["id"]])
+    done = lambda x: got.get(x["id"], {}).get("모름") or (
+        "방향" in got.get(x["id"], {}) and (got[x["id"]]["방향"] == "기타" or "시기" in got[x["id"]]))
     todo = [x for x in titems if not done(x)]
     mine = sum(1 for v in got.values() if v.get("who") == WHO)
     st.progress((len(titems) - len(todo)) / len(titems),
@@ -169,11 +202,18 @@ def train_page():
     elif todo:
         x = todo[0]
     else:
-        st.success("300줄 모두 끝났습니다. 고마워요! 채팅에 '학습용 다 붙였어'라고 알려 주세요.")
+        skipped = sum(1 for v in got.values() if v.get("모름") and "방향" not in v)
+        st.success(f"300줄 모두 끝났습니다 (모르겠어요 {skipped}줄). 고마워요! 채팅에 '학습용 다 붙였어'라고 알려 주세요.")
         return
     cur = got.get(x["id"], {})
-    st.caption(f"{x['patch'].replace('-', '.')} 패치 · {md(x['champion'])}")
+    info, roles = skill_info()
+    st.caption(f"{x['patch'].replace('-', '.')} 패치 · {md(x['champion'])}" + (f" ({roles[x['champion']]})" if roles.get(x["champion"]) else ""))
     st.markdown(f"### {md(x['text'])}")
+    sk = info.get((x["champion"], slot_of().get(x["id"])))
+    if sk:
+        st.caption(f"💡 이 스킬({md(sk[0])}): {md(sk[1][:300])}")
+    with st.expander("📖 용어 풀이 (롤을 잘 몰라도 돼요)"):
+        st.markdown(GLOSSARY)
     if cur.get("방향"):
         st.info(f"지금 저장된 답: {cur['방향']}" + (f" · 영향 {cur.get('영향')} · 시기 {cur['시기']}" if "시기" in cur else "")
                 + " (다시 고르면 바뀝니다)")
@@ -205,6 +245,12 @@ def train_page():
                 st.session_state.tback = None
                 st.rerun()
         st.caption(" · ".join(f"{k} = {v}" for k, v in TIMINGS.items()))
+    if st.button("🤔 모르겠어요 (건너뛰기)", key="t_skip"):
+        with open(TRAIN, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"id": x["id"], "모름": True}, ensure_ascii=False) + "\n")
+        st.session_state.tback = None
+        st.rerun()
+    st.caption("찍어서 붙이면 오히려 학습이 나빠져요. 헷갈리면 건너뛰어도 괜찮아요 (그 줄은 AI 라벨을 씁니다).")
     mine_ids = [it["id"] for it in titems if got.get(it["id"], {}).get("who") == WHO and done(it)]
     if mine_ids and st.button("← 내가 방금 붙인 것 다시 보기", type="tertiary"):
         prev = [i for i in mine_ids if i != x["id"]]
