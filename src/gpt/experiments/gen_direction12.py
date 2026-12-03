@@ -11,7 +11,8 @@
 
 실행 (프로젝트 루트, 윈도우):
   python src/gpt/experiments/gen_direction12.py --limit 30 --tag pilot      # 시범: 표본 확인
-  python src/gpt/experiments/gen_direction12.py --tag run1                  # 전체 (이어서 실행 가능: 이미 한 id는 건너뜀)
+  python src/gpt/experiments/gen_direction12.py --tag run1 --part test      # 평가 구간 359줄 먼저 (맥에서 사람 정답으로 채점)
+  python src/gpt/experiments/gen_direction12.py --tag run1                  # 나머지 (이어서 실행: 이미 한 id는 건너뜀)
 """
 import argparse
 import json
@@ -98,10 +99,17 @@ def main():
     ap.add_argument("--tag", default="run1")
     ap.add_argument("--limit", type=int, default=0, help="앞에서부터 이만큼만 (시범용, 0 = 전체)")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--part", choices=["all", "test", "train"], default="all",
+                    help="test = 최신 10개 패치(평가 구간, 359줄)만, train = 나머지만. 평가 구간을 먼저 돌려 일찍 채점하려고")
     a = ap.parse_args()
     rows = [json.loads(l) for l in open(ROOT / "data" / "processed" / "patch_notes.jsonl", encoding="utf-8")]
     lines = [(f"{r['id']}#{i}", r["patch"], r["champion"], c["text"]) for r in rows for i, c in enumerate(r["changes"])]
     print(f"변경 줄 {len(lines)}개, 최신 패치 {max(r['patch'] for r in rows)} (맥: 4,199줄 / 26-22)")
+    if a.part != "all":
+        order = {r["patch"]: r["patch_order"] for r in rows}
+        test = set(sorted(order, key=order.get)[-10:])          # label_direction12.py와 같은 구간
+        lines = [x for x in lines if (x[1] in test) == (a.part == "test")]
+        print(f"{a.part} 구간만: {len(lines)}줄")
     if a.limit:
         import random
         lines = random.Random(a.seed).sample(lines, min(a.limit, len(lines)))
