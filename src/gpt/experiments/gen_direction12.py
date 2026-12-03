@@ -18,13 +18,19 @@ import argparse
 import json
 import re
 import time
+import sys
 import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from direction_rule import nums  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
 MODEL = "exaone3.5:7.8b"
 URL = "http://127.0.0.1:11434/api/generate"
 LABELS = ["상향", "하향", "조정", "기타"]
+CHANGES = {(r["champion"], c["text"]): c for r in map(json.loads, open(ROOT / "data" / "processed" / "patch_notes.jsonl",
+                                                                       encoding="utf-8")) for c in r["changes"]}
 # 영향 부분(여러 개 가능)과 시기 — 답을 "초반 라인전 유지력 상향"처럼 세분화하기 위함. 기타 줄은 영향 [] · 시기 ""
 ASPECTS = ["피해", "생존", "유지력", "기동성", "군중 제어", "사거리", "운용", "시야·기타"]
 TIMINGS = ["초반", "후반", "전 구간"]
@@ -63,8 +69,31 @@ EXAMPLES = [
 ]
 
 
+def num_hint(c):
+    """앞뒤 숫자를 같은 자리끼리 센 요약 (방향은 말하지 않음: 어느 쪽이 좋은지는 선생님이 칸의 뜻을 보고 판단)
+    시범 30줄·pilot2에서 레벨별로 오르고 내림이 섞인 줄(니코 W, 클레드 R)을 한쪽으로 판정하던 문제 보강.
+    MiniGPT 학생에게도 같은 요약을 입력으로 넣는다 (서비스에서도 코드로 똑같이 만들 수 있음)"""
+    if not c or c.get("before") is None or c.get("after") is None:
+        return ""
+    a, b = nums(c["before"]), nums(c["after"])
+    if not a or not b:
+        return ""
+    if len(a) != len(b):
+        return f"숫자: 앞 {len(a)}개·뒤 {len(b)}개라 자리끼리 비교 못 함"
+    up = sum(y > x for x, y in zip(a, b))
+    down = sum(y < x for x, y in zip(a, b))
+    return f"숫자(같은 자리끼리): 늘어남 {up} · 줄어듦 {down} · 같음 {len(a) - up - down}"
+
+
+def change_of(champ, text):
+    return CHANGES.get((champ, text))
+
+
 def prompt_for(champ, text):
-    ex = "\n".join(f"챔피언: {c}\n변경: {t}\n답: " + json.dumps({"이유": w, "방향": d, "영향": a, "시기": m}, ensure_ascii=False)
+    def block(c, t):
+        h = num_hint(change_of(c, t))
+        return f"챔피언: {c}\n변경: {t}\n" + (f"{h}\n" if h else "")
+    ex = "\n".join(block(c, t) + "답: " + json.dumps({"이유": w, "방향": d, "영향": a, "시기": m}, ensure_ascii=False)
                    for c, t, d, a, m, w in EXAMPLES)
     return (
         "너는 리그 오브 레전드 패치노트 분석가다. 챔피언 변경 한 줄이 그 챔피언을 강하게 했는지 판정한다.\n"
@@ -74,6 +103,8 @@ def prompt_for(champ, text):
         "계수(공격력의 %, 주문력의 %, 최대 체력의 %)도 피해량이다: 계수가 줄면 하향, 늘면 상향. "
         "스킬 레벨별 값(/로 구분)이 일부는 늘고 일부는 줄면 조정이다. 여러 값이 함께 바뀌면 모두 보고, 한쪽으로만 움직였을 때만 상향·하향이다. "
         "버그 수정은 기타다. "
+        "'숫자' 줄은 앞뒤 숫자를 같은 자리끼리 센 것이다: 늘어남과 줄어듦이 둘 다 1 이상이면 대개 조정이다(어느 쪽이 좋은지는 칸의 뜻으로 판단). "
+        "다른 효과와의 상호작용: 이 챔피언의 스킬이 무언가에 막히게 되거나 통하지 않게 되면 하향, 막던 것을 뚫게 되면 상향이다. "
         "'더 이상 ~하지 않습니다', '삭제'는 대개 하향이지만 불리한 효과가 사라진 것이면 상향이다. "
         "적에게 거는 둔화·기절 지속시간이 늘면 상향이다.\n"
         "영향은 바뀐 성능이 어느 부분인지 다음에서 고른 목록: 피해, 생존(체력·방어·보호막), 유지력(체력·마나 회복), 기동성(이동·돌진), "
@@ -83,7 +114,7 @@ def prompt_for(champ, text):
         "방향이 상향·하향·조정이면 영향은 반드시 하나 이상 고른다.\n"
         "먼저 이유(무엇이 어느 쪽으로 바뀌었는지)를 쓰고 방향을 정한다. "
         "답은 JSON 한 줄만: {\"이유\": \"20자 이내\", \"방향\": \"...\", \"영향\": [...], \"시기\": \"...\"}\n\n"
-        f"{ex}\n\n챔피언: {champ}\n변경: {text}\n답:")
+        f"{ex}\n\n{block(champ, text)}답:")
 
 
 def call(prompt, seed=0):
