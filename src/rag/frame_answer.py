@@ -12,6 +12,7 @@ MiniGPT 해석기(src/gpt/frame_parser.py)가 낸 틀을 받아, 의도마다 �
 """
 import re
 
+import directions as D
 import recommend as R
 import search as S
 
@@ -85,11 +86,13 @@ def _history(champ, slot):
     lines = [f"**{champ}{' ' + S.SLOT_LABEL[slot] if slot else ''} 패치 변경 이력** (최신순, 최대 {HISTORY_MAX}개 패치)"]
     for r in recs:
         ch = [c for c in r["changes"] if not slot or c["slot"] == slot]
-        lines.append(f"\n**{S.patch_label(r['patch'])}**")
-        lines += [f"- {c['text']}" for c in ch]
+        sm = D.summary(r, ch)
+        lines.append(f"\n**{S.patch_label(r['patch'])}**" + (f" · {sm.replace('변경 방향: ', '')}" if sm else ""))
+        lines += [D.line(r, c) for c in ch]
     total = len([r for r in S.BY_CHAMP.get(champ, []) if not slot or any(c["slot"] == slot for c in r["changes"])])
     if total > len(recs):
         lines.append(f"\n_전체 {total}개 패치 중 최근 {len(recs)}개만 보여 드렸습니다._")
+    lines.append("\n" + D.NOTE)
     return {"answer": "\n".join(lines), "sources": [r["url"] for r in recs[:3]]}
 
 
@@ -163,11 +166,16 @@ def _strength(champ):
     if recs:
         r = recs[0]
         lines.append(f"\n**가장 최근 변경: {S.patch_label(r['patch'])} 패치**")
-        lines += [f"- {c['text']}" for c in r["changes"][:4]]
+        sm = D.summary(r, r["changes"])
+        if sm:
+            lines.append(sm)
+        lines += [D.line(r, c) for c in r["changes"][:4]]
         if len(r["changes"]) > 4:
             lines.append(f"- … 외 {len(r['changes']) - 4}줄")
         out["sources"] = [r["url"]]
     lines.append("\n_승률은 상위권 경기의 결과일 뿐 티어·실력에 따라 다를 수 있어요._")
+    if recs and D.summary(recs[0], recs[0]["changes"]):
+        lines.append(D.NOTE)
     out["answer"] = "\n".join(lines)
     return out
 

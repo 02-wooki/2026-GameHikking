@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
+import directions as D
+
 ROOT = Path(__file__).resolve().parents[2]
 PROC = ROOT / "data" / "processed"
 DB_PATH = ROOT / "chroma_db"
@@ -476,7 +478,10 @@ def answer(q, mode=None, selector=None):
         head = f"**{rec['champion']} {patch_label(rec['patch'])} 패치**"
         if P.patch_auto and rec["patch"] == P.patch:
             head += f" (패치를 지정하지 않아 {rec['champion']}의 가장 최근 변경 패치 기준)"
-        body = "\n".join(f"- {c['text']}" for c in lines)
+        body = "\n".join(D.line(rec, c) for c in lines)
+        if D.summary(rec, lines):
+            head += f"\n{D.summary(rec, lines)}"
+            notes.append(D.NOTE.strip("_"))
         why = ""
         if (P.why or t == "patch_context") and (rec["summary"] or rec["context"]):
             why = "\n\n**변경 의도 (패치노트 개발자 코멘트)**\n> " + " ".join(x for x in (rec["summary"], rec["context"]) if x)

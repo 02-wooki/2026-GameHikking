@@ -20,6 +20,12 @@ rsync -az --delete --stats chroma_db/ "$PI:$PI_DIR/chroma_db/"
 #     바로 올리기도 해서 맥 것이 더 오래됐을 수 있다 (11/26 맥의 옛 집계로 덮어쓴 사고 있음).
 #     chroma_db에는 쓰지 않는다: 파이 앱이 열기만 해도 수정 시각이 바뀌어 맥의 진짜 갱신을 건너뛸 수 있음.
 echo "   build_stats.json  맥: $(date -r data/processed/build_stats.json '+%m/%d %H:%M' 2>/dev/null || echo 없음)  /  파이: $(ssh "$PI" "date -r '$PI_DIR/data/processed/build_stats.json' '+%m/%d %H:%M' 2>/dev/null || echo 없음")  (새것만 보냄)"
+#   patch_directions.json: 패치 줄 방향·영향·시기 (src/gpt/label_directions.py, 규칙 v2 + minigpt_dir12b.pt).
+#   파이는 이 파일만 읽고 모델은 돌리지 않음 -> dir12b 체크포인트는 보내지 않는다.
+if [ ! -f data/processed/patch_directions.json ] || [ data/processed/patch_notes.jsonl -nt data/processed/patch_directions.json ]; then
+  echo "   ※ patch_directions.json이 없거나 patch_notes.jsonl보다 오래됨 -> python3.10 src/gpt/label_directions.py 먼저 실행"
+  exit 1
+fi
 rsync -azu --stats data/processed/ "$PI:$PI_DIR/data/processed/"
 rsync -az --stats data/raw/ddragon/16.22.1/champion/ "$PI:$PI_DIR/data/raw/ddragon/16.22.1/champion/"
 
