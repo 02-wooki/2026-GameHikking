@@ -55,13 +55,13 @@ def damage_type(name):
 
 
 def parse(q):
-    from search import normalize                       # 줄임말·붙여 쓴 이름 ('마이', '마스터이') -> 정식 이름
+    from search import name_ok, normalize              # 줄임말·붙여 쓴 이름 ('마이', '마스터이') -> 정식 이름
     q = normalize(q)
     champs, _, _, _ = data()
     found = []
     for n in sorted(champs, key=len, reverse=True):
         for m in re.finditer(re.escape(n), q):
-            if not any(s <= m.start() < e for s, e, _ in found):
+            if name_ok(q, n, m.start()) and not any(s <= m.start() < e for s, e, _ in found):
                 found.append((m.start(), m.end(), n))
     found.sort()
     enemy = mine = None

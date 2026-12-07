@@ -94,7 +94,7 @@ def check(r, rule_best=None):
         reasons.append("의도를 알아듣지 못함")
     if P.patch_unknown:
         reasons.append(f"없는 패치({P.patch_unknown})")
-    names = {n for n in S.NAMES if n in P.query}
+    names = {n for n in S.NAMES if any(S.name_ok(P.query, n, m.start()) for m in re.finditer(re.escape(n), P.query))}
     names = {n for n in names if not any(n != m and n in m for m in names)}     # '이'처럼 다른 이름 안에 든 것 제외
     if len(names) >= 2 and P.intent != "build":
         reasons.append(f"챔피언 {len(names)}명이 나왔는데 템트리 질문으로 처리 안 됨")

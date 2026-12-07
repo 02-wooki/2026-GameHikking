@@ -48,7 +48,22 @@ ALIASES = {"누누": "누누와 윌럼프", "레넥": "레넥톤", "이즈": "�
            "문도": "문도 박사", "미포": "미스 포츈", "블츠": "블리츠크랭크", "블리츠": "블리츠크랭크",
            "자르반": "자르반 4세", "리신": "리 신", "마이": "마스터 이", "이렐": "이렐리아", "케틀": "케이틀린",
            "트타": "트리스타나", "카타": "카타리나", "말파": "말파이트", "모데": "모데카이저", "르블": "르블랑",
-           "아우솔": "아우렐리온 솔", "애니비": "애니비아"}
+           "아우솔": "아우렐리온 솔", "애니비": "애니비아",
+           # 12/7 추가: 커뮤니티 줄임말 (흔한 낱말과 겹치는 '갱'(갱킹)·'트리'(템트리)·'쓰레'(쓰레기)·'밀리'(라인 밀리면)·'질리'·'말자'·'갈리'·'다이아'·'마스터'(티어)·'브라'·'탐'은 넣지 않음)
+           "갱플": "갱플랭크", "그라": "그라가스", "글가": "그라가스", "그브": "그레이브즈", "그레브": "그레이브즈",
+           "노틸": "노틸러스", "니달": "니달리", "다리": "다리우스", "다리우": "다리우스", "드븐": "드레이븐", "드레": "드레이븐",
+           "람머": "람머스", "렉사": "렉사이", "루시": "루시안", "리산": "리산드라", "릴리": "릴리아", "마오": "마오카이",
+           "모카": "모데카이저", "모르가": "모르가나", "몰가": "모르가나", "바루": "바루스", "벨코": "벨코즈",
+           "벨베": "벨베스", "볼베": "볼리베어", "볼리": "볼리베어", "브라이": "브라이어", "블라디": "블라디미르", "블라": "블라디미르",
+           "블크": "블리츠크랭크", "빅토": "빅토르", "사미": "사미라", "사일": "사일러스", "세라": "세라핀", "세주": "세주아니",
+           "쉬바": "쉬바나", "스몰": "스몰더", "짜오": "신 짜오", "쓰래쉬": "쓰레쉬", "아솔": "아우렐리온 솔", "아칼": "아칼리",
+           "아크": "아크샨", "아트": "아트록스", "아트록": "아트록스", "아펠": "아펠리오스", "알리": "알리스타", "야스": "야스오",
+           "이블": "이블린", "일라": "일라오이", "잘반": "자르반 4세", "초가": "초가스", "카사": "카사딘",
+           "카서": "카서스", "카시오": "카시오페아", "카시": "카시오페아", "카이": "카이사", "카직": "카직스", "칼리": "칼리스타",
+           "케틀린": "케이틀린", "코그": "코그모", "크산": "크산테", "킨드": "킨드레드", "탈리": "탈리야", "탐켄": "탐 켄치",
+           "켄치": "탐 켄치", "트런": "트런들", "트린": "트린다미어", "트린다": "트린다미어", "트위": "트위치", "판테": "판테온",
+           "피들": "피들스틱", "하이머": "하이머딩거", "딩거": "하이머딩거", "헤카": "헤카림", "암베": "암베사", "나피": "나피리",
+           "유나": "유나라", "다이애": "다이애나"}
 # 줄임말 -> 패치노트·데이터에 실제로 쓰이는 표현 (키워드 매칭용)
 ABBR = {"쿨": "재사용 대기시간", "쿨타임": "재사용 대기시간", "쿨다운": "재사용 대기시간", "쿨감": "재사용 대기시간",
         "이속": "이동 속도", "공속": "공격 속도", "마저": "마법 저항력", "딜": "피해량", "데미지": "피해량",
@@ -70,12 +85,29 @@ CHAMPS = {c["name"]: c for c in _load_jsonl(PROC / "champions.jsonl")}
 NAMES = sorted(CHAMPS, key=len, reverse=True)
 NAMES_NOSPACE = sorted(((n.replace(" ", ""), n) for n in NAMES), key=lambda x: -len(x[0]))
 ALIASES = dict(sorted(((k, v) for k, v in ALIASES.items() if v in CHAMPS), key=lambda x: -len(x[0])))
-# 흔한 낱말 속에 들어 있는 줄임말은 낱말 첫머리일 때만 이름으로 본다 ('사이즈'의 '이즈' -> 이즈리얼 X)
-WORD_START_ALIASES = {"이즈"}
+# 줄임말은 낱말 첫머리일 때만 이름으로 본다 ('사이즈'의 '이즈', '어트랙트'의 '트'… -> 챔피언 X).
+# 다만 라인·상대 낱말에 붙여 쓴 경우는 허용 ('미드이즈', '탑다리', '상대블츠') — 12/7 실제 질문 '미드이즈 템트리'
+ALIAS_GLUE = ("탑", "정글", "미드", "원딜", "바텀", "봇", "서폿", "상대", "적")
+
+
+# 흔한 낱말의 첫머리와 같은 짧은 챔피언 이름 ('진짜'·'진행'의 진, '오른쪽'의 오른, '애니메이션'의 애니, '바이바이'의 바이 …):
+# 바로 뒤가 한글이면 조사일 때만 이름으로 본다 ('진 템트리', '진이', '오른은' O / '진짜', '오른쪽' X) — 12/7
+COMMON_WORD_NAMES = {"진", "오른", "세트", "애니", "바이", "렐", "멜", "나르", "아리", "자야"}
+JOSA_START = set("은는이가을를의도만에와과랑로으한께야")
+
+
+def name_ok(text, n, i):
+    """text[i:]에서 시작하는 챔피언 이름 n을 이름으로 볼지"""
+    if n not in COMMON_WORD_NAMES:
+        return True
+    nxt = text[i + len(n):i + len(n) + 1]
+    after_ok = not nxt or not re.match(r"[가-힣]", nxt) or nxt in JOSA_START
+    before_ok = i == 0 or not re.match(r"[가-힣]", text[i - 1]) or text[:i].endswith(ALIAS_GLUE)   # '바이바이'의 뒤 바이 X
+    return after_ok and before_ok
 
 
 def alias_at(text, a, i):
-    return a not in WORD_START_ALIASES or i == 0 or not re.match(r"[가-힣]", text[i - 1])
+    return i == 0 or not re.match(r"[가-힣]", text[i - 1]) or text[:i].endswith(ALIAS_GLUE)
 EN_NAMES = {c["id"].lower(): c["name"] for c in CHAMPS.values()}            # Aatrox -> 아트록스
 RECORDS = {r["id"]: r for r in _load_jsonl(PROC / "patch_notes.jsonl")}
 ALL_PATCHES = {r["patch"] for r in RECORDS.values()}
@@ -169,11 +201,11 @@ def normalize(q):
 
 def find_champion(q):
     for n in NAMES:
-        if n in q:
+        if any(name_ok(q, n, m.start()) for m in re.finditer(re.escape(n), q)):
             return n
     qs = q.replace(" ", "")
     for ns, n in NAMES_NOSPACE:
-        if ns in qs:
+        if ns in qs and name_ok(qs, n, qs.index(ns)):             # '마스터이', '블리츠 크랭크'
             return n
     for a, n in ALIASES.items():
         if any(alias_at(q, a, m.start()) for m in re.finditer(re.escape(a), q)):
@@ -225,7 +257,7 @@ def first_champion(q):
     found = []
     for n in NAMES:
         for m in re.finditer(re.escape(n), q):
-            if not any(st <= m.start() < en for st, en, _ in found):
+            if name_ok(q, n, m.start()) and not any(st <= m.start() < en for st, en, _ in found):
                 found.append((m.start(), m.end(), n))
     found.sort()
     if len(found) >= 2:

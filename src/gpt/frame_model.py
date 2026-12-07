@@ -65,7 +65,8 @@ class Masker:
             return table[key]
 
         q = self.S.PATCH_RE.sub(lambda m: ph("패치", m[0].replace(" ", "")), q)
-        q = self.re.sub(lambda m: ph(*self.terms[m[0]]), q)
+        q = self.re.sub(lambda m: ph(*self.terms[m[0]])
+                        if self.terms[m[0]][0] != "챔피언" or self.S.name_ok(m.string, m[0], m.start()) else m[0], q)
         return q, table
 
     def prev_text(self, frame, table):
