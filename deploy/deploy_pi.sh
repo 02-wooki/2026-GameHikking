@@ -31,9 +31,9 @@ rsync -az --stats data/raw/ddragon/16.22.1/champion/ "$PI:$PI_DIR/data/raw/ddrag
 
 echo "== 2.5 MiniGPT 체크포인트 (gitignore라 git pull로 안 감 — 바꾸면 여기 이름도 같이 고칠 것)"
 #   minigpt_sft8.pt     : 근거 고르기 (src/gpt/minigpt_selector.py CKPT)
-#   minigpt_frame11h.pt : 질문 해석 (src/gpt/frame_parser.py CKPT, 실험 11h)
+#   minigpt_frame11j.pt : 질문 해석 (src/gpt/frame_parser.py CKPT, 실험 11j)
 ssh "$PI" "mkdir -p '$PI_DIR/checkpoints'"
-rsync -az --stats checkpoints/minigpt_sft8.pt checkpoints/minigpt_frame11h.pt "$PI:$PI_DIR/checkpoints/"
+rsync -az --stats checkpoints/minigpt_sft8.pt checkpoints/minigpt_frame11j.pt "$PI:$PI_DIR/checkpoints/"
 
 echo "== 3. 가상환경 의존성 확인"
 ssh "$PI" "cd '$PI_DIR' && .venv/bin/python -c 'import torch, chromadb, sentence_transformers, streamlit, requests, bs4; print(\"deps OK\")' \

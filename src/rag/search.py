@@ -129,6 +129,7 @@ ALIAS_GLUE = ("탑", "정글", "미드", "원딜", "바텀", "봇", "서폿", "�
 # 바로 뒤가 한글이면 조사일 때만 이름으로 본다 ('진 템트리', '진이', '오른은' O / '진짜', '오른쪽' X) — 12/7
 COMMON_WORD_NAMES = {"진", "오른", "세트", "애니", "바이", "렐", "멜", "나르", "아리", "자야"}
 JOSA_START = set("은는이가을를의도만에와과랑로으한께야")
+COPULA = ("인데", "인가", "인지", "임", "인게", "인거", "였", "이었", "인 ")      # '아리인데 제드 상대로' (12/7)
 
 
 def name_ok(text, n, i):
@@ -136,7 +137,8 @@ def name_ok(text, n, i):
     if n not in COMMON_WORD_NAMES:
         return True
     nxt = text[i + len(n):i + len(n) + 1]
-    after_ok = not nxt or not re.match(r"[가-힣]", nxt) or nxt in JOSA_START
+    after_ok = (not nxt or not re.match(r"[가-힣]", nxt) or nxt in JOSA_START
+                or text[i + len(n):].startswith(COPULA))
     before_ok = i == 0 or not re.match(r"[가-힣]", text[i - 1]) or text[:i].endswith(ALIAS_GLUE)   # '바이바이'의 뒤 바이 X
     return after_ok and before_ok
 
