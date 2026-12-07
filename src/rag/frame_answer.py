@@ -178,6 +178,31 @@ def _fit(champ, item, pos=None):
     return {"answer": "\n".join(lines), "icon": icon}
 
 
+HASTE_RE = re.compile(r"쿨|가속|쿨감|쿨타임|재사용")
+
+
+def _haste(champ, pos=None):
+    """'X Q 쿨 줄이는 템': 상위권 X가 산 아이템 중 스킬 가속이 붙은 것 (구매율 순) (12/8)"""
+    champs, items, stats, _ = R.data()
+    by_pos = stats["champions"].get(champ, {})
+    ps = [pos] if pos in by_pos else sorted(by_pos, key=lambda k: -by_pos[k]["games"])[:1]
+    lines = [f"**{champ} 스킬 가속(쿨감) 아이템**"]
+    for p in ps:
+        st = by_pos[p]
+        rows = []
+        for x in st["items"]:
+            it = items.get(str(x["id"])) or {}
+            m = re.search(r"스킬 가속 (\d+)", it.get("stats") or "")
+            if m:
+                rows.append((x, int(m[1])))
+        lines.append(f"\n상위권 {R.POS_KO.get(p, p)} {st['games']}경기 기준 (구매율 순)")
+        lines += [f"- **{x['name']}** · 스킬 가속 {h} · 구매율 {x['pick'] * 100:.0f}%" for x, h in rows[:5]] or ["- 스킬 가속 아이템을 산 기록이 적어요."]
+    if not ps:
+        lines.append("- 상위권 경기 데이터가 부족합니다.")
+    lines.append("\n_스킬 가속 100 = 재사용 대기시간 50% 감소. 궁극기 가속은 궁극기에만 붙어요._")
+    return {"answer": "\n".join(lines), "icon": champs.get(champ, {}).get("icon")}
+
+
 def _solo_tips(champ, as_enemy, pos=None):
     """상대 한쪽만 / 나 한쪽만 있는 상대법: 팁 + 상위권 맞대결에서 강한·약한 상대"""
     champs, _, stats, _ = R.data()
@@ -200,13 +225,13 @@ def _solo_tips(champ, as_enemy, pos=None):
     return {"answer": "\n".join(lines), "icon": c.get("icon")}
 
 
-def _strength(champ):
+def _strength(champ, pos=None):
     """성능: 상위권 경기 승률·경기 수 + 가장 최근 패치 변경"""
     _, _, stats, _ = R.data()
     by_pos = stats["champions"].get(champ, {})
     lines = [f"**{champ} 성능** (_{stats.get('source')}_)"]
     if by_pos:
-        for p, st in sorted(by_pos.items(), key=lambda kv: -kv[1]["games"]):
+        for p, st in sorted(by_pos.items(), key=lambda kv: (kv[0] != pos, -kv[1]["games"])):   # 물어본 라인 먼저
             lines.append(f"- {R.POS_KO.get(p, p)}: {st['games']}경기, 승률 {st['win'] * 100:.1f}%")
     else:
         lines.append("- 상위권 경기 데이터가 부족합니다 (20경기 미만).")
@@ -283,11 +308,13 @@ def _section(intent, f, q, mode, selector):
         return None
     if intent == "성능":
         c = (tg or me or vs or en or [None])[0]
-        return _strength(c) if c else None
+        return _strength(c, _pos(f)) if c else None
     if intent == "추천":
         return _recommend(f, q)
     if intent == "안내":
         return {"answer": GUIDE}
+    if intent == "스킬가속":
+        return _haste((me or tg or [None])[0], _pos(f))
     if intent == "궁합":
         return _fit((_names(f, "나", "대상") or [None])[0], f["아이템"], _pos(f))
     if intent == "아이템효과":                                # 궁합 뒤에 붙이는 아이템 설명 (챔피언 없이 아이템만)
@@ -337,6 +364,9 @@ def answer(q, f, mode=None, selector=None):
     fit_champ = (_names(f, "나", "대상") or [None])[0]
     if fit_champ and f.get("아이템") and set(intents) & {"템트리", "아이템", "성능", "개요"}:
         intents = ["궁합"] + [i for i in intents if i not in ("템트리", "성능", "개요", "아이템")] + ["아이템효과"]
+    # 템트리 + 스킬 + '쿨' ('아리 Q 쿨 줄이는 템'): 일반 템트리 대신 스킬 가속 아이템 + 그 스킬 설명 (12/8)
+    if "템트리" in intents and f.get("스킬") in S.SLOT_LABEL and HASTE_RE.search(q) and _names(f, "나", "대상"):
+        intents = ["스킬가속", "스킬"] + [i for i in intents if i not in ("템트리", "스킬", "개요")]
     if "템트리" in intents and "개요" in intents:          # 개요에 템트리가 이미 들어 있음
         intents.remove("개요" if intents.index("템트리") < intents.index("개요") else "템트리")
     parts, used_rule = [], []

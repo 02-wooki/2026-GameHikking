@@ -172,6 +172,15 @@ DD_VERSION = next(iter(CHAMPS.values()))["version"]
 _items_path = PROC / "items.jsonl"
 ITEMS = _load_jsonl(_items_path) if _items_path.exists() else []
 ITEM_BY_ID = {it["id"]: it for it in ITEMS}
+# 같은 이름 아이템이 모드별로 여러 개 (몰락한 왕의 검: 협곡·칼바람 3153 / 아레나 223153 / 칼바람 773153) -> 협곡판을 대표로,
+# 모드는 같은 이름 전부를 합쳐 보여 준다 (12/8: '사용 가능 모드: 칼바람'만 나오던 것)
+ITEM_MODES = {}
+for _it in ITEMS:
+    ITEM_MODES.setdefault(_it["name"], [])
+    ITEM_MODES[_it["name"]] += [m for m in _it["modes"] if m not in ITEM_MODES[_it["name"]]]
+ITEM_MAIN = {}
+for _it in sorted(ITEMS, key=lambda x: ("소환사의 협곡" not in x["modes"], -len(x["modes"]))):
+    ITEM_MAIN.setdefault(_it["name"], _it)
 ITEM_NAMES = sorted({it["name"] for it in ITEMS if len(it["name"]) >= 2}, key=len, reverse=True)
 ITEM_ALIASES = {k: v for k, v in ITEM_ALIASES.items() if v in set(ITEM_NAMES)}
 # 자동 생성 (12/7): ① '의'를 빼고 쓴 이름 ('마법사 신발', '존야 모래시계', '닌자신발') ② 줄임말 + 이름 끝 낱말
@@ -547,7 +556,7 @@ def answer(q, mode=None, selector=None):
         out["build"] = r if r["ok"] else None
         return out
     if t == "item" and m.get("item_id") in ITEM_BY_ID:
-        it = ITEM_BY_ID[m["item_id"]]
+        it = ITEM_MAIN.get(ITEM_BY_ID[m["item_id"]]["name"], ITEM_BY_ID[m["item_id"]])
         g = it["gold"]
         comp = [ITEM_BY_ID.get(x["id"], {"name": x["name"], "icon": None, "gold": {"total": None}}) for x in it["from"]]
         lines = [f"**{it['name']}** · {g['total']}골드 (조합 비용 {g['base']}, 판매 {g['sell']})"]
@@ -561,7 +570,8 @@ def answer(q, mode=None, selector=None):
             lines.append("- 조합 재료: " + " + ".join(f"{c['name']}({c['gold']['total']}골드)" for c in comp))
         if it["into"]:
             lines.append("- 상위 아이템: " + ", ".join(x["name"] for x in it["into"][:6]))
-        lines.append(f"- 사용 가능 모드: {', '.join(it['modes']) or '정보 없음'}")
+        modes = sorted(ITEM_MODES.get(it["name"]) or it["modes"], key=["소환사의 협곡", "칼바람", "아레나"].index)
+        lines.append(f"- 사용 가능 모드: {', '.join(modes) or '정보 없음'}")
         out["answer"] = "\n".join(lines)
         out["icon"] = it["icon"]
         out["item"] = {"name": it["name"], "icon": it["icon"], "gold": g["total"],
