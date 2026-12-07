@@ -8,7 +8,8 @@
   3. 틀의 챔피언·아이템이 우리 사전에 있는 이름인지, 질문(또는 이전 틀)에서 사전으로 실제로 찾아지는지
      (선생님이 쓴 이름을 우리 사전이 못 찾으면 서비스에서도 못 찾으므로 버림)
   4. 이어받음=true인데 이전 틀이 없으면 버림
-  5. 실제 질문 평가 세트(logs/eval/exp11_real_gold.jsonl)와 같은 질문은 버림 (평가 오염 방지), 중복 질문 제거
+  5. 실제 질문 평가 세트(logs/eval/exp11_real_gold.jsonl, _new, 12/7~ Claude 스트레스 세트)와 같은 질문은 버림 (평가 오염 방지), 중복 질문 제거
+  7. (12/7~) 사이트밖 라벨인데 챗봇 정체를 묻는 질문('너 누구야')은 버림 — 사용자 결정으로 안내
   6. (11/28~) 나+상대 라벨인데 문장에 나·상대 표시가 하나도 없으면("X vs Y", "X Y 맞라인 템트리") 두 챔피언을 맞대결로 고친다
 출력: data/frame11/train.jsonl, data/frame11/val.jsonl (홀드아웃 챔피언이 나오는 문항 = 처음 보는 이름 일반화 확인용)
 
@@ -34,6 +35,9 @@ OUT = ROOT / "data" / "frame11"
 HOLDOUT_FRAC = 0.12          # 챔피언의 약 12%를 검증 전용으로 (학습 세트에는 그 챔피언이 나오는 문항이 없음)
 SEED = 11
 FIELDS = ["범위", "의도", "챔피언", "아이템", "스킬", "라인", "역할군", "난이도", "시점", "방향", "개수", "이어받음"]
+
+
+BOT_ID = re.compile(r"(너|넌|니)\s*(는|가)?\s*(누구|뭐야|뭐냐|뭐임|정체|사람|AI|ai|봇)|누가\s*만들")
 
 
 def norm_q(q):
@@ -113,6 +117,10 @@ def main(paths):
     tok = load_tokenizer(str(ROOT / "tokenizer_out"))
     masker = Masker()
     gold_q = {norm_q(r["질문"]) for r in FE.load_gold()}
+    for extra in ["exp11_real_gold_new.jsonl", "exp11_stress_claude.jsonl"]:    # 12/7: 새 실제 질문 15개, Claude 스트레스 세트
+        ep = ROOT / "logs" / "eval" / extra
+        if ep.exists():
+            gold_q |= {norm_q(json.loads(l)["질문"]) for l in open(ep, encoding="utf-8")}
     why, seen, kept = Counter(), set(), []
     n_in = n_vs = 0
     for p in paths:
@@ -141,6 +149,9 @@ def main(paths):
                 n_vs += 1
             if r["틀"]["이어받음"] and not prev:
                 why["이어받음인데 이전 없음"] += 1
+                continue
+            if r["틀"]["범위"] == "사이트밖" and BOT_ID.search(r["질문"]):
+                why["챗봇 정체 질문 (12/7부터 안내)"] += 1      # '너 누구야' = 안내 (사용자 결정) — 예전 생성분의 사이트밖 라벨과 충돌
                 continue
             k = norm_q(r["질문"])
             if k in gold_q:

@@ -10,6 +10,8 @@
 실행 (프로젝트 루트, Ollama 앱 켜 둔 상태):
   py -3.10 src/gpt/experiments/gen_frame11.py --frames 40 --tag pilot
   py -3.10 src/gpt/experiments/gen_frame11.py --frames 2000 --tag run1 --seed 1
+3차(run6, 12/7): --focus = 스트레스 세트 실패 5유형(추천 말투·추천 이어 조건·안내·성능 속어·상대법 대처),
+  --paraphrase = 기존 생성 질문을 다른 말투로 다시 쓰기 (틀은 그대로)
 2차(run3, 11/28): 평가 질문이던 말투 예시 교체, 초단문 말투 약 70%, 나+상대 짧은 꼴(순서 반반), 짧은 과거형 패치 vs 미래 예측(데이터밖),
   짧은 이어지는 질문(--follow 0.3, 상대 추가·나 정정·라인 바꿈), 짧은 사이트밖 잡담, 개요 '이름만' 질문.
 """
@@ -399,16 +401,17 @@ INTENT_CUE = {
     "이유": r"왜|이유|의도|어째서",
     "능력치": r"능력치|체력|공격력|방어력|마법 ?저항|사거리|이속|이동 ?속도|스탯|마나|공속|공격 ?속도",
     "템트리": r"템|아이템|빌드|코어|뭐 ?사|뭘 ?사|구매|뭐감|뭐 ?가|뭐 ?올|뭐 ?먼저 ?사|먼저 ?사",
-    "상대법": r"상대|이기|이겨|카운터|vs|VS|잡|대처|라인전|맞라인|대응|파훼|압도|만나|적|어케 ?해|어떻게 ?해|팁|운영|요령|잘하|노하우|상성|이김|이길|승자|유리|우위|앞서|누가 ?(셈|세|쎔|강)",
-    "성능": r"좋|OP|op|승률|쎄|세\?|센가|강하|강해|사기|메타|성능|티어|할만|할 ?만|어때|어떰|구리|구림|쓰레기|쓸만|1티어|떡상|떡락|괜찮|ㄱㅊ|망했|망함|해볼만|버려",
+    "상대법": r"상대|이기|이겨|카운터|vs|VS|잡|대처|라인전|맞라인|대응|파훼|압도|만나|적|어케 ?해|어떻게 ?해|팁|운영|요령|잘하|노하우|상성|이김|이길|승자|유리|우위|앞서|누가 ?(셈|세|쎔|강)"
+              r"|피하|피함|피해|버티|버팀|막|짜증|받아|어떡|어떻게 ?함|어케 ?함|뭐 ?해야",
+    "성능": r"좋|OP|op|승률|쎄|세\?|센가|강하|강해|사기|메타|성능|티어|할만|할 ?만|어때|어떰|구리|구림|쓰레기|쓸만|1티어|떡상|떡락|괜찮|ㄱㅊ|망했|망함|해볼만|버려|픽률|어떠|셈|쎔",
     "아이템": r".",
-    "추천": r"추천|할까|뭐 ?하|뭐 ?할|골라|픽|고를|할만한|할 ?만한",
-    "안내": r"사이트|여기|뭐 ?하는|뭘 ?물어|무엇을|기능|사용법|어떻게 써",
+    "추천": r"추천|할까|뭐 ?하|뭐 ?할|골라|픽|고를|할만한|할 ?만한|셈|쎔|센 ?챔|1티어|사기|꿀챔|메타|좋은 ?챔|좋음|좋아|누구|정해|이기기|점수|올릴|챔 ?뭐|뭐 ?있",
+    "안내": r"사이트|여기|뭐 ?하는|뭘 ?물어|무엇을|기능|사용법|어떻게 써|누구|뭐야|뭐냐|뭐임|할 ?줄|물어|어케 ?써|쓰는|사용|도와|잘 ?알|알아",
 }
 SKILL_CUE = {"Q": r"(?<![A-Za-z])[Qq](?![A-Za-z])", "W": r"(?<![A-Za-z])[Ww](?![A-Za-z])", "E": r"(?<![A-Za-z])[Ee](?![A-Za-z])",
              "R": r"(?<![A-Za-z])[Rr](?![A-Za-z])|궁", "패시브": r"패시브", "전체": r"스킬"}
 FIELD_CUE = {
-    "난이도": {"쉬움": r"초보|처음|쉬운|쉽|입문|뉴비|롤린이|시작"},
+    "난이도": {"쉬움": r"초보|처음|쉬운|쉽|입문|뉴비|롤린이|시작|난이도|어렵|어려|간단|단순|손|피지컬|컨트롤|생각 ?없|머리|숙련|복귀|배우기|무난"},
     "개수": {"하나": r"하나|한 ?명|한 ?개|1개|1명|딱", "전체": r"전부|다 |다\?|다$|전체|모든|싹|모두|총정리|풀"},
     "시점": {"이력": r"예전|옛날|과거|처음|역사|지금까지|그동안|변천|이력|여태|출시|역대|쭉"},
     "방향": {"상향": r"상향|버프|좋아졌|강해졌|쎄졌|세졌|좋게", "하향": r"하향|너프|나빠졌|약해졌|구려졌|안 ?좋아"},
@@ -703,11 +706,11 @@ def parse_lines(text):
     return out
 
 
-def run_hard(rng, a, i, fo, why):
-    """--only-hard 틀 하나 -> 통과 줄 수. 질문 줄의 '말투' 칸에 'hard:유형'을 적어 둠"""
-    job = hard_job(rng, CHAMPS)
+def run_hard(rng, a, i, fo, why, jobfn=None, prefix="hard"):
+    """--only-hard(--focus) 틀 하나 -> 통과 줄 수. 질문 줄의 '말투' 칸에 'hard:유형'(focus:유형)을 적어 둠"""
+    job = (jobfn or hard_job)(rng, CHAMPS)
     f, meta, prev, t = job["f"], job["meta"], job["prev"], job["type"]
-    tag = f"hard:{t}" + (f"/{meta['sub']}" if meta.get("sub") else "")
+    tag = f"{prefix}:{t}" + (f"/{meta['sub']}" if meta.get("sub") else "")
     if job["fixed"]:                                     # 기호·단어 하나: 코드가 직접 씀
         qs, style, must = job["fixed"], ("", None), []
     else:
@@ -723,7 +726,7 @@ def run_hard(rng, a, i, fo, why):
     n = 0
     for q in qs:
         bad = None if job["fixed"] else check(q, f, meta, must, style[1])
-        if not bad and f.get("이어받음") and any(nm in S.normalize(q) for nm in meta["prev_names"]):
+        if not bad and f.get("이어받음") and any(nm in S.normalize(q) for nm in meta.get("prev_names", [])):
             bad = "이어받을 이름을 다시 씀"
         why[f"{t}: " + (bad or "통과")] += 1
         if bad and a.show_bad:
@@ -835,6 +838,194 @@ def write_duel(rng, a, i, fo, why, pair):
     return n
 
 
+# ---------------- 약점 집중 (--focus, run6, 12/7) ----------------
+# Claude가 직접 쓴 스트레스 세트(logs/eval/exp11_stress_claude.txt) dev 묶음의 실패 유형을 겨냥.
+# 그 문장을 그대로 쓰지 않고 '표현 방식'만 여러 가지로 시킨다. 실제 사용자 질문·정답 세트는 쓰지 않는다.
+FOCUS_TYPES = [("추천 말투", 30), ("추천 이어 조건", 25), ("안내", 12), ("성능 속어", 18), ("상대법 대처", 15)]
+REC_WAYS = ["'추천'이라는 말 없이 무슨 챔피언을 할지 고민하는 말 (꼴 예: '뭐 하지', '뭐 할까')",
+            "요즘 센 챔피언을 묻는 말 (꼴 예: '뭐가 셈', '1티어 누구', '사기챔 뭐 있음')",
+            "할 만한 챔피언이 있는지 묻는 말 (꼴 예: '할만한 거 있음?')",
+            "챔피언을 골라 달라는 말 (꼴 예: '하나 골라줘', '픽 정해줘')",
+            "이기기 좋은·점수 올리기 좋은 챔피언을 묻는 말",
+            "메타 챔피언·꿀챔을 묻는 말 (꼴 예: '메타 챔', '꿀챔 뭐 있음')",
+            "'추천'이라는 말을 쓰는 평범한 부탁"]
+EASY_WAYS = ["초보", "처음 해 봄", "쉬운", "난이도 낮은", "안 어려운", "어렵지 않은", "조작 간단한", "손이 느려도 되는",
+             "피지컬 안 타는", "컨트롤 덜 필요한", "입문용", "롤린이", "뉴비", "복귀해서 감 없음", "스킬 단순한",
+             "생각 없이 해도 되는", "배우기 쉬운", "무난한"]
+PERF_WAYS = ["OP인지", "사기인지", "할 만한지", "쓸 만한지", "티어가 어디쯤인지", "아직도 좋은지", "버려진 챔인지",
+             "구린지", "떡상했는지", "승률이 어떤지", "픽률이 높은지", "요즘 어떤지"]
+COUNTER_WAYS = ["어떻게 잡는지", "스킬을 어떻게 피하는지(스킬 글자 QWER·궁은 쓰지 말 것)", "대처법", "카운터 치는 법",
+                "어떻게 버티는지", "너무 짜증나는데 어떡하는지", "어떻게 받아치는지", "상대로 뭘 해야 하는지", "라인전 어떻게 하는지"]
+GUIDE_WAYS = ["이 사이트가 뭐 하는 곳인지 묻는 말", "여기서 무엇을 물어볼 수 있는지 묻는 말", "사용법을 묻는 말",
+              "챗봇에게 너는 누구냐·뭐냐고 묻는 말 (꼴 예: '너 누구야', '넌 뭐냐')", "챗봇에게 뭘 할 줄 아냐고 묻는 말",
+              "챗봇에게 롤 잘 아냐고 묻는 말", "어떻게 쓰는 건지 묻는 말"]
+EASY_RE6 = FIELD_CUE["난이도"]["쉬움"]
+
+
+def _rec_prev(rng):
+    """추천 앞 질문 (코드가 쓰는 짧은 문장 + 틀)"""
+    f = dict(EMPTY, 의도=["추천"], 챔피언=[])
+    kind = rng.choice(["그냥", "라인", "역할군", "쉬움", "라인역할군"])
+    L, C = rng.choice(LANES), rng.choice(CLASSES[:4] + ["서포터"])
+    if kind in ("라인", "라인역할군"):
+        f["라인"] = L
+    if kind in ("역할군", "라인역할군"):
+        f["역할군"] = C
+    if kind == "쉬움":
+        f["난이도"] = "쉬움"
+    q = {"그냥": rng.choice(["챔 추천해줘", "요즘 뭐 좋음", "메타 챔 알려줘", "챔 추천"]),
+         "라인": rng.choice([f"{L} 추천", f"요즘 {L} 뭐 좋아", f"{L} 챔 뭐 하지"]),
+         "역할군": rng.choice([f"{C} 추천", f"{C} 챔 뭐 있음"]),
+         "쉬움": rng.choice(["초보 챔 추천", "쉬운 챔 알려줘", "롤 처음인데 뭐 함"]),
+         "라인역할군": f"{L} {C} 추천"}[kind]
+    return {"질문": q, "틀": f}
+
+
+def focus_job(rng, champs):
+    """--focus 틀 하나 -> hard_job과 같은 dict"""
+    t = rng.choices([x for x, _ in FOCUS_TYPES], weights=[w for _, w in FOCUS_TYPES])[0]
+    f = dict(EMPTY, 의도=[], 챔피언=[])
+    meta = {"names": {}, "topic": None, "hard": t}
+    prev, extra, k, style, used = None, [], 4, rng.choice(SHORT_STYLES), set()
+
+    def add(role):
+        c = _champ(rng, champs, used)
+        f["챔피언"].append({"이름": c, "역할": role})
+        meta["names"][c] = surface_champ(rng, c)
+        return meta["names"][c]
+
+    if t == "추천 말투":
+        f["의도"] = ["추천"]
+        lines = ["묻는 것: 어떤 챔피언을 할지 (챔피언 이름은 하나도 쓰지 말 것)", "표현: " + rng.choice(REC_WAYS)]
+        if rng.random() < 0.5:
+            f["난이도"] = "쉬움"
+            w = rng.choice(EASY_WAYS)
+            lines.append(f"쉬운 챔피언을 원한다는 걸 '{w}' 같은 표현으로 드러낼 것")
+        if rng.random() < 0.35:
+            f["라인"] = rng.choice(LANES)
+            lines.append(f"라인: {f['라인']} (꼭 언급)")
+        if rng.random() < 0.3:
+            f["역할군"] = rng.choice(CLASSES)
+            lines.append(f"역할군: {f['역할군']} (꼭 언급)")
+        if rng.random() < 0.15:
+            f["개수"] = "하나"
+            lines.append("딱 하나만 원함")
+        meta["lines"] = lines
+    elif t == "추천 이어 조건":
+        prev = _rec_prev(rng)
+        f = dict(prev["틀"], 챔피언=[], 이어받음=True)
+        opts = ["라인", "역할군", "개수"] + ([] if f["난이도"] else ["난이도", "난이도"])
+        c = rng.choice(opts)
+        if c == "라인":
+            L = rng.choice([x for x in LANES if x != f["라인"]])
+            f["라인"] = L
+            eun = L + ("은" if _jong(L) else "는")
+            ex = [f"{L}로", f"{eun}?", f"{L} 기준으로", f"{L}" + ("이면?" if _jong(L) else "면?"), f"{L} 쪽으로"]
+            need = LANE_CUE[L]
+        elif c == "역할군":
+            C = rng.choice([x for x in CLASSES if x != f["역할군"]])
+            f["역할군"] = C
+            ex = [f"{C}만", f"{C} 중에서", f"{C}" + ("으로" if _jong(C) else "로"), f"{C}" + ("은?" if _jong(C) else "는?")]
+            need = CLASS_CUE[C]
+        elif c == "난이도":
+            f["난이도"] = "쉬움"
+            ex = ["쉬운 걸로", "난이도 낮은 걸로", "좀 쉬운 거", "어려운 거 빼고", "초보용으로", "안 어려운 걸로", "간단한 걸로"]
+            need = EASY_RE6
+        else:
+            f["개수"] = rng.choice(["하나", "전체"])
+            ex = (["하나만", "딱 하나만", "그 중에 하나 골라", "한 명만"] if f["개수"] == "하나"
+                  else ["다 보여줘", "전부 알려줘", "몇 개 더", "더 없어?"])
+            need = FIELD_CUE["개수"][f["개수"]] + ("|더" if f["개수"] == "전체" else "")
+        meta["lines"] = ["앞 질문(챔피언 추천)에 이어서 조건만 하나 덧붙이는 아주 짧은 말",
+                         "꼴 예: " + ", ".join(f"'{x}'" for x in rng.sample(ex, min(3, len(ex)))),
+                         "챔피언 이름은 쓰지 말 것. 앞 질문을 반복하지 말 것"]
+        meta["need"], meta["same_intent"], meta["prev_names"] = need, True, []
+        style, k = ("아주 짧은 후속 질문, 10자 이내", 12), 3
+        extra = ex
+    elif t == "안내":
+        f["의도"] = ["안내"]
+        meta["lines"] = ["롤 정보 사이트의 챗봇에게 하는 말", "표현: " + rng.choice(GUIDE_WAYS),
+                         "챔피언·아이템 이름이나 롤 정보 질문은 쓰지 말 것"]
+    elif t == "성능 속어":
+        f["의도"], f["시점"] = ["성능"], "최신"
+        a = add("대상")
+        lines = [f"'{a}'가 요즘 {rng.choice(PERF_WAYS)} 묻는 말", "상향·하향·버프·너프라는 말은 쓰지 말 것, 스킬 이름도 쓰지 말 것"]
+        if rng.random() < 0.3:
+            f["라인"] = rng.choice(LANES)
+            lines.append(f"라인: {f['라인']} (꼭 언급)")
+        meta["lines"], meta["must"] = lines, [a]
+    else:  # 상대법 대처
+        f["의도"] = ["상대법"]
+        me = add("나") if rng.random() < 0.4 else None
+        e = add("상대")
+        lines = [f"상대(적) '{e}'를 {rng.choice(COUNTER_WAYS)} 묻는 말"]
+        if me:
+            lines.append(f"질문자는 '{me}'를 한다 ('나'·'내가'를 넣어 드러낼 것)")
+        lines.append("상향·하향·템·아이템 얘기는 쓰지 말 것")
+        meta["lines"], meta["must"] = lines, [x for x in (me, e) if x]
+    return {"f": f, "meta": meta, "prev": prev, "style": style, "k": k, "fixed": None, "type": t,
+            "extra": rng.sample(extra, 2) if extra else []}
+
+
+# ---------------- 바꿔 쓰기 (--paraphrase, run6p, 12/7) ----------------
+# 이미 검증된 생성 질문을 같은 뜻의 다른 말투로 다시 쓴다 -> 틀(정답)은 그대로, 말투만 넓어짐.
+PARA_WEIGHT = {"추천": 4, "안내": 4, "성능": 3, "상대법": 2, "개요": 2, "능력치": 2, "이유": 2, "아이템": 2}
+
+
+def load_para_pool():
+    pool = []
+    for p in sorted((ROOT / "data" / "frame11" / "raw").glob("exaone_*.jsonl")):
+        if "run6" in p.name:
+            continue
+        for ln in p.read_text(encoding="utf-8").splitlines():
+            try:
+                r = json.loads(ln)
+            except ValueError:
+                continue
+            if r.get("질문") and r.get("틀"):
+                pool.append(r)
+    return pool
+
+
+def run_para(rng, a, i, fo, why, pool, weights):
+    r = rng.choices(pool, weights=weights)[0]
+    f, prev = r["틀"], r.get("이전")
+    names = [c["이름"] for c in f["챔피언"]]
+    shown = find_names(r["질문"])
+    inherit = [n for n in names if n not in shown]
+    meta = {"names": {n: n for n in names}, "topic": None, "inherit": inherit,
+            "same_intent": bool(f.get("이어받음"))}
+    if f.get("아이템"):
+        meta["names"][f["아이템"]] = f["아이템"]
+    style = rng.choice(SHORT_STYLES + [(s, LONG_MAX) for s in STYLES])
+    p = ["너는 한국 리그 오브 레전드(롤) 유저다. 아래 질문과 뜻이 똑같은 질문을 다른 표현으로 다시 쓴다.",
+         f"원래 질문: \"{r['질문']}\""]
+    if prev:
+        p.append(f"(이 질문은 앞 질문 \"{prev['질문']}\"에 이어서 한 말이다. 앞 질문의 챔피언 이름은 다시 쓰지 말 것)")
+    p += ["규칙: 챔피언·아이템 이름, 라인, 스킬, 상향/하향 여부는 원래 질문에 있는 것만 그대로 쓰고 새로 더하지 않는다. 한국어만 쓴다.",
+          f"말투: {style[0]}" + (f" — 질문 하나당 {style[1]}자 이내" if style[1] else ""),
+          f"서로 표현이 다른 질문 {a.per}개를 한 줄에 하나씩, 번호·따옴표·설명 없이 질문만 출력하라."]
+    try:
+        qs = parse_lines(call("\n".join(p), a.seed * 100000 + i))[:a.per]
+    except Exception as e:
+        why["호출 실패"] += 1
+        print("호출 실패", e, flush=True)
+        return 0
+    n = 0
+    for q in qs:
+        bad = "원문과 같음" if re.sub(r"\W", "", q) == re.sub(r"\W", "", r["질문"]) else check(q, f, meta, [], style[1])
+        if not bad and inherit and any(nm in S.normalize(q) for nm in inherit):
+            bad = "이어받을 이름을 다시 씀"
+        key = (f["의도"][:1] or [f["범위"]])[0]
+        why[f"{key}: " + (bad or "통과")] += 1
+        if bad and a.show_bad:
+            print(f"  버림 [{bad}] {q}  <- {r['질문']}", flush=True)
+        if not bad:
+            fo.write(json.dumps({"이전": prev, "질문": q, "틀": f, "말투": "para:" + style[0][:10]}, ensure_ascii=False) + "\n")
+            n += 1
+    return n
+
+
 # ---------------- main ----------------
 def main():
     ap = argparse.ArgumentParser()
@@ -848,6 +1039,8 @@ def main():
     ap.add_argument("--show-bad", action="store_true", help="--only-hard에서 버린 질문 출력 (시범용)")
     ap.add_argument("--duel-frames", type=int, default=0, help="--only-vs: 맞대결 틀 수 (run5)")
     ap.add_argument("--pair-frames", type=int, default=0, help="--only-vs: 맞대결 + 같은 두 챔피언 나·상대 대조 짝 틀 수 (run5)")
+    ap.add_argument("--focus", action="store_true", help="스트레스 세트 실패 5유형 틀만 (run6)")
+    ap.add_argument("--paraphrase", action="store_true", help="기존 생성 질문을 다른 말투로 다시 쓰기 (run6p), --frames = 원문 수")
     a = ap.parse_args()
     rng = random.Random(a.seed)
     out_dir = ROOT / "data" / "frame11" / "raw"
@@ -865,8 +1058,19 @@ def main():
         print(f"완료: {out} 통과 {n_ok}줄, {(time.time() - t0) / 60:.1f}분")
         print("결과:", dict(why.most_common()))
         return
+    if a.paraphrase:
+        pool = load_para_pool()
+        weights = [PARA_WEIGHT.get((r["틀"]["의도"][:1] or [""])[0], 1) * (2 if r["틀"].get("이어받음") else 1) for r in pool]
+        print(f"바꿔 쓸 원문 후보 {len(pool)}줄", flush=True)
     with open(out, "a", encoding="utf-8") as fo:
         for i in range(a.frames):
+            if a.paraphrase or a.focus:
+                n_ok += run_para(rng, a, i, fo, why, pool, weights) if a.paraphrase else run_hard(rng, a, i, fo, why, focus_job, "focus")
+                fo.flush()
+                if (i + 1) % 25 == 0:
+                    el = time.time() - t0
+                    print(f"{i + 1}/{a.frames} 틀, 통과 질문 {n_ok}, {el / 60:.1f}분 (남은 약 {el / (i + 1) * (a.frames - i - 1) / 60:.0f}분)", flush=True)
+                continue
             if a.only_hard:
                 n_ok += run_hard(rng, a, i, fo, why)
                 fo.flush()
