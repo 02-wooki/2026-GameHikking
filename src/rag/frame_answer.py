@@ -129,6 +129,55 @@ def _matchup(mine, enemy, pos=None):
     return {"answer": "\n".join(lines), "icon": champs.get(enemy, {}).get("icon")}
 
 
+FIT_MIN_GAMES = 20                  # 포지션을 보여 줄 최소 경기 수
+FIT_MIN_ITEM = 15                   # 아이템을 산 판 승률을 보여 줄 최소 판 수
+
+
+def _fit(champ, item, pos=None):
+    """'마이 몰왕 괜찮음?' — 챔피언 x 아이템 궁합: 상위권 경기에서 그 챔피언이 그 아이템을 얼마나 사고, 산 판 승률은 어땠나 (12/8)"""
+    _, items, stats, _ = R.data()
+    by_pos = stats["champions"].get(champ, {})
+    if not by_pos:
+        return {"answer": f"상위권 경기에서 {champ} 데이터가 부족해 {item} 궁합은 보여 드릴 수 없어요."}
+    poss = [pos] if pos in by_pos else sorted((p for p in by_pos if by_pos[p]["games"] >= FIT_MIN_GAMES),
+                                              key=lambda p: -by_pos[p]["games"])[:2]
+    if not poss:
+        poss = [max(by_pos, key=lambda p: by_pos[p]["games"])]
+    vers = ", ".join(sorted(stats.get("versions", {})))
+    lines = [f"**{champ} × {item}** — 한국 서버 마스터 이상 솔로랭크 집계 (게임 버전 {vers})"]
+    icon = None
+    for p in poss:
+        st = by_pos[p]
+        pk = R.POS_KO.get(p, p)
+        lst = st["items"] + st.get("boots", [])
+        ranked = sorted(st["items"], key=lambda x: -x["pick"])
+        x = next((x for x in lst if x["name"] == item), None)
+        head = f"\n**{pk}** ({st['games']}경기, {champ} 평균 승률 {st['win'] * 100:.1f}%)"
+        if not x:
+            top = ", ".join(f"{y['name']} {y['pick'] * 100:.0f}%" for y in ranked[:3])
+            lines += [head, f"- {item}{_j(item, '은', '는')} 상위권 {champ} {pk}의 자주 사는 아이템 목록에 없어요 (거의 안 삼).",
+                      f"- 대신 많이 사는 아이템: {top}"]
+            continue
+        n = round(st["games"] * x["pick"])
+        rank = next((i + 1 for i, y in enumerate(ranked) if y["name"] == item), None)
+        rank_txt = f", 완성 아이템 중 구매율 {rank}위" if rank else ""
+        lines += [head, f"- 구매율 **{x['pick'] * 100:.0f}%** (약 {n}판{rank_txt})"]
+        if n >= FIT_MIN_ITEM:
+            d = (x["win"] - st["win"]) * 100
+            how = "평균보다 높음" if d >= 2 else "평균보다 낮음" if d <= -2 else "평균과 비슷"
+            lines.append(f"- 산 판 승률 **{x['win'] * 100:.1f}%** → {how} ({d:+.1f}%p)")
+        else:
+            lines.append(f"- 산 판이 {FIT_MIN_ITEM}판 미만이라 승률은 보여 드리지 않아요.")
+        better = [y for y in ranked[:5] if y["name"] != item and round(st["games"] * y["pick"]) >= FIT_MIN_ITEM]
+        if better:
+            lines.append("- 같은 포지션 많이 사는 아이템: " + ", ".join(f"{y['name']} {y['pick'] * 100:.0f}% (승률 {y['win'] * 100:.0f}%)"
+                                                             for y in better[:3]))
+        if icon is None and x.get("id") in items:
+            icon = items[x["id"]].get("icon")
+    lines.append("\n_산 판 승률은 상관관계예요. 게임이 길어질수록 아이템을 더 사기 때문에, 늦게 사는 아이템일수록 승률이 달라질 수 있어요._")
+    return {"answer": "\n".join(lines), "icon": icon}
+
+
 def _solo_tips(champ, as_enemy, pos=None):
     """상대 한쪽만 / 나 한쪽만 있는 상대법: 팁 + 상위권 맞대결에서 강한·약한 상대"""
     champs, _, stats, _ = R.data()
@@ -239,6 +288,12 @@ def _section(intent, f, q, mode, selector):
         return _recommend(f, q)
     if intent == "안내":
         return {"answer": GUIDE}
+    if intent == "궁합":
+        return _fit((_names(f, "나", "대상") or [None])[0], f["아이템"], _pos(f))
+    if intent == "아이템효과":                                # 궁합 뒤에 붙이는 아이템 설명 (챔피언 없이 아이템만)
+        P = _base(q, f, "아이템")
+        P.intent, P.champion, P.patch = "item", None, None
+        return _rule_section(P, mode, selector)
     if intent in ("패치", "이유") and f.get("시점") == "이력":
         c = (tg or me or vs or en or [None])[0]
         return _history(c, f.get("스킬") if f.get("스킬") in S.SLOT_LABEL else None) if c else None
@@ -278,6 +333,10 @@ def answer(q, f, mode=None, selector=None):
         return out
 
     intents = list(f.get("의도") or [])
+    # 챔피언 + 아이템이 같이 나오면 ('마이 몰왕 괜찮음?', '징크스 인피 가도 됨?') 일반 템트리 대신 그 둘의 궁합 통계 (12/8)
+    fit_champ = (_names(f, "나", "대상") or [None])[0]
+    if fit_champ and f.get("아이템") and set(intents) & {"템트리", "아이템", "성능", "개요"}:
+        intents = ["궁합"] + [i for i in intents if i not in ("템트리", "성능", "개요", "아이템")] + ["아이템효과"]
     if "템트리" in intents and "개요" in intents:          # 개요에 템트리가 이미 들어 있음
         intents.remove("개요" if intents.index("템트리") < intents.index("개요") else "템트리")
     parts, used_rule = [], []
