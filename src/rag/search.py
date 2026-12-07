@@ -171,7 +171,21 @@ _items_path = PROC / "items.jsonl"
 ITEMS = _load_jsonl(_items_path) if _items_path.exists() else []
 ITEM_BY_ID = {it["id"]: it for it in ITEMS}
 ITEM_NAMES = sorted({it["name"] for it in ITEMS if len(it["name"]) >= 2}, key=len, reverse=True)
-ITEM_ALIASES = dict(sorted(((k, v) for k, v in ITEM_ALIASES.items() if v in set(ITEM_NAMES)), key=lambda x: -len(x[0])))
+ITEM_ALIASES = {k: v for k, v in ITEM_ALIASES.items() if v in set(ITEM_NAMES)}
+# 자동 생성 (12/7): ① '의'를 빼고 쓴 이름 ('마법사 신발', '존야 모래시계', '닌자신발') ② 줄임말 + 이름 끝 낱말
+#   ('신속 장화', '광전사 군화', '데캡 모자'는 X — 끝 낱말이 '죽음모자'라 '데캡 죽음모자'만). 정식 이름보다 길게 맞으면 그쪽을 씀
+for _n in ITEM_NAMES:
+    if "의 " in _n:
+        for _v in (_n.replace("의 ", " "), _n.replace("의 ", " ").replace(" ", "")):
+            ITEM_ALIASES.setdefault(_v, _n)
+for _a, _n in list(ITEM_ALIASES.items()):
+    _last = _n.split()[-1]
+    if " " in _n and not _a.endswith(_last) and " " not in _a:
+        ITEM_ALIASES.setdefault(f"{_a} {_last}", _n)
+        ITEM_ALIASES.setdefault(f"{_a}{_last}", _n)
+ITEM_ALIASES = dict(sorted(ITEM_ALIASES.items(), key=lambda x: -len(x[0])))
+ITEM_TERMS = sorted([(n, n, False) for n in ITEM_NAMES] + [(a, n, True) for a, n in ITEM_ALIASES.items()],
+                    key=lambda x: -len(x[0]))                 # (찾을 말, 정식 이름, 줄임말 여부) — 긴 말부터
 
 # 스킬 이름 -> 슬롯 (Data Dragon 현재 이름 + 패치노트에 나온 이름)
 SKILL_SLOTS = {}
@@ -264,15 +278,13 @@ def find_champion(q):
 
 
 def find_item(t):
-    for n in ITEM_NAMES:
-        if n in t:
+    """정식 이름·줄임말 중 가장 길게 맞는 것 ('신속 장화' -> 신속의 장화, '장화'가 아니라)"""
+    for k, n, is_alias in ITEM_TERMS:
+        if (any(item_alias_at(t, k, m.start()) for m in re.finditer(re.escape(k), t, re.I)) if is_alias else k in t):
             return n
     ts = t.replace(" ", "")
     for n in ITEM_NAMES:
         if len(n) >= 4 and n.replace(" ", "") in ts:
-            return n
-    for a, n in ITEM_ALIASES.items():
-        if any(item_alias_at(t, a, m.start()) for m in re.finditer(re.escape(a), t, re.I)):
             return n
     return None
 
