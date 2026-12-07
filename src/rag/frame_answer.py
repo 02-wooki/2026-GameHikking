@@ -178,6 +178,9 @@ def _fit(champ, item, pos=None):
     return {"answer": "\n".join(lines), "icon": icon}
 
 
+# '스킬 다 알려줘'·'스킬이 머야': 슬롯 없는 스킬 질문에서 키워드로 안 쓸 말 (12/8 파이 로그: 아우솔 -> W 하나만, 아리 스킬 전부 -> E)
+SKILL_ALL_WORDS = {"전부", "다", "머야", "뭐야", "뭐임", "뭐있음", "뭐있어", "전체", "모두", "싹다", "알려줘", "뭔데", "뭐지", "목록"}
+PATCH_WORDS = re.compile(r"패치|상향|하향|너프|버프|바뀌|바꼈|변경|수정|리워크|롤백|\d+\.\d+")
 HASTE_RE = re.compile(r"쿨|가속|쿨감|쿨타임|재사용")
 
 
@@ -336,7 +339,7 @@ def _section(intent, f, q, mode, selector):
         return None
     if rule_intent == "skill" and not P.slot:
         P.intent = "skill"                                  # 슬롯 없는 스킬 질문 -> 스킬 전체는 개요가 더 낫다
-        if not P.keywords:
+        if not set(P.keywords) - SKILL_ALL_WORDS:
             P.intent = "overview"
     return _rule_section(P, mode, selector)
 
@@ -367,6 +370,9 @@ def answer(q, f, mode=None, selector=None):
     # 템트리 + 스킬 + '쿨' ('아리 Q 쿨 줄이는 템'): 일반 템트리 대신 스킬 가속 아이템 + 그 스킬 설명 (12/8)
     if "템트리" in intents and f.get("스킬") in S.SLOT_LABEL and HASTE_RE.search(q) and _names(f, "나", "대상"):
         intents = ["스킬가속", "스킬"] + [i for i in intents if i not in ("템트리", "스킬", "개요")]
+    # 패치 단서 없이 '스킬'만 있는 질문을 패치로 본 경우 ('렐의 스킬을 다 알려줘' -> 패치 개수=전체) -> 스킬
+    if intents[:1] == ["패치"] and "스킬" in q and not PATCH_WORDS.search(q):
+        intents[0] = "스킬"
     if "템트리" in intents and "개요" in intents:          # 개요에 템트리가 이미 들어 있음
         intents.remove("개요" if intents.index("템트리") < intents.index("개요") else "템트리")
     parts, used_rule = [], []
