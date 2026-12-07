@@ -963,6 +963,7 @@ def focus_job(rng, champs):
             lines.append(f"질문자는 '{me}'를 한다 ('나'·'내가'를 넣어 드러낼 것)")
         lines.append("상향·하향·템·아이템 얘기는 쓰지 말 것")
         meta["lines"], meta["must"] = lines, [x for x in (me, e) if x]
+        meta["need"] = r"잡|피하|피함|피해|대처|카운터|버티|버팀|받아|어떡|어떻게|어케|이기|이김|라인전|막"
     return {"f": f, "meta": meta, "prev": prev, "style": style, "k": k, "fixed": None, "type": t,
             "extra": rng.sample(extra, 2) if extra else []}
 
@@ -970,6 +971,31 @@ def focus_job(rng, champs):
 # ---------------- 바꿔 쓰기 (--paraphrase, run6p, 12/7) ----------------
 # 이미 검증된 생성 질문을 같은 뜻의 다른 말투로 다시 쓴다 -> 틀(정답)은 그대로, 말투만 넓어짐.
 PARA_WEIGHT = {"추천": 4, "안내": 4, "성능": 3, "상대법": 2, "개요": 2, "능력치": 2, "이유": 2, "아이템": 2}
+
+
+# 바꿔 쓰기에서 묻는 내용이 바뀌는 것 막기 (윈도우 시범 12/7: 표본 12개 중 3개가 다른 의도로 바뀜)
+#   틀에 없는 의도의 '강한' 단서가 원문에는 없는데 새 문장에 생기면 버린다
+DRIFT_CUE = {
+    "스킬": (r"스킬|(?<![A-Za-z])[QWERqwer](?![A-Za-z])|궁|패시브", {"스킬"}),
+    "템트리": (r"템|빌드|코어|아이템", {"템트리", "아이템"}),
+    "패치": (r"패치|상향|하향|버프|너프|바뀌|바뀐|변경", {"패치", "이유"}),
+    "성능": (r"승률|성능|티어|OP|op|사기|픽률|1티어", {"성능", "추천"}),
+    "상대법": (r"상대|카운터|이기|이김|라인전|vs|VS", {"상대법", "템트리"}),
+    "능력치": (r"체력|공격력|방어력|사거리|공속|이속|스탯|능력치", {"능력치"}),
+}
+DRIFT_ANY = re.compile(r"비교|조합|팀 ?구성|팀 ?전투|한타|누가 ?더|어느 ?쪽|차이")
+
+
+def para_drift(q, orig, f):
+    if f["범위"] != "롤":
+        return None
+    I = set(f["의도"])
+    for name, (pat, ok) in DRIFT_CUE.items():
+        if not I & ok and re.search(pat, q) and not re.search(pat, orig):
+            return f"다른 의도 단서 생김 ({name})"
+    if DRIFT_ANY.search(q) and not DRIFT_ANY.search(orig):
+        return "비교·조합 질문으로 바뀜"
+    return None
 
 
 def load_para_pool():
@@ -1013,7 +1039,8 @@ def run_para(rng, a, i, fo, why, pool, weights):
         return 0
     n = 0
     for q in qs:
-        bad = "원문과 같음" if re.sub(r"\W", "", q) == re.sub(r"\W", "", r["질문"]) else check(q, f, meta, [], style[1])
+        bad = ("원문과 같음" if re.sub(r"\W", "", q) == re.sub(r"\W", "", r["질문"])
+               else para_drift(q, r["질문"], f) or check(q, f, meta, [], style[1]))
         if not bad and inherit and any(nm in S.normalize(q) for nm in inherit):
             bad = "이어받을 이름을 다시 씀"
         key = (f["의도"][:1] or [f["범위"]])[0]
