@@ -72,7 +72,13 @@ ALIASES = {"누누": "누누와 윌럼프", "레넥": "레넥톤", "이즈": "�
            "타나": "트리스타나", "테온": "판테온", "토르": "빅토르", "페아": "카시오페아", "포츈": "미스 포츈", "피리": "나피리", "크스": "징크스", "미라": "사미라",
            "리야": "탈리야", "리언": "질리언", "머스": "람머스", "이븐": "드레이븐", "이크": "파이크", "이저": "모데카이저", "에고": "비에고", "오스": "아펠리오스",
            "오이": "일라오이", "가나": "모르가나", "스틱": "피들스틱", "라프": "올라프", "라카": "소라카", "로라": "오로라", "루스": "바루스", "르마": "카르마",
-           "리나": "카타리나", "베어": "볼리베어", "비아": "애니비아", "웨이": "흐웨이", "박사": "문도 박사", "미어": "트린다미어", "온솔": "아우렐리온 솔"}
+           "리나": "카타리나", "베어": "볼리베어", "비아": "애니비아", "웨이": "흐웨이", "박사": "문도 박사", "미어": "트린다미어", "온솔": "아우렐리온 솔",
+           # 12/7 추가: 별명·변칙 줄임말·흔한 오타 표기
+           "솔": "아우렐리온 솔", "깡통": "블리츠크랭크", "메기": "탐 켄치", "하딩": "하이머딩거", "오리": "오리아나", "소라": "소라카",
+           "쓰래시": "쓰레쉬", "쓰레시": "쓰레쉬", "포춘": "미스 포츈", "미스포춘": "미스 포츈", "이즈리엘": "이즈리얼", "카이샤": "카이사",
+           "애시": "애쉬", "우르갓": "우르곳", "몰가나": "모르가나", "신드": "신드라", "우디": "우디르", "킨드레": "킨드레드",
+           "케이틀": "케이틀린", "트페이트": "트위스티드 페이트", "자르반4세": "자르반 4세", "잘반4세": "자르반 4세", "리씬": "리 신",
+           "마스터이": "마스터 이", "블츠크랭크": "블리츠크랭크", "아우렐솔": "아우렐리온 솔", "레넥턴": "레넥톤", "그레브즈": "그레이브즈"}
 # 줄임말 -> 패치노트·데이터에 실제로 쓰이는 표현 (키워드 매칭용)
 ABBR = {"쿨": "재사용 대기시간", "쿨타임": "재사용 대기시간", "쿨다운": "재사용 대기시간", "쿨감": "재사용 대기시간",
         "이속": "이동 속도", "공속": "공격 속도", "마저": "마법 저항력", "딜": "피해량", "데미지": "피해량",
@@ -115,9 +121,23 @@ def name_ok(text, n, i):
     return after_ok and before_ok
 
 
+STRICT_ALIASES = {"솔", "오리", "소라", "메기", "깡통"}
+STRICT_JOSA = set("은는이가을를의도만")                          # '솔로'의 로는 조사로 보지 않음
+
+
 def alias_at(text, a, i):
-    return i == 0 or not re.match(r"[가-힣]", text[i - 1]) or text[:i].endswith(ALIAS_GLUE)
+    start_ok = i == 0 or not re.match(r"[가-힣]", text[i - 1]) or text[:i].endswith(ALIAS_GLUE)
+    if a in STRICT_ALIASES:
+        nxt = text[i + len(a):i + len(a) + 1]
+        return start_ok and (not nxt or not re.match(r"[가-힣]", nxt) or nxt in STRICT_JOSA)
+    return start_ok
 EN_NAMES = {c["id"].lower(): c["name"] for c in CHAMPS.values()}            # Aatrox -> 아트록스
+EN_NAMES.update({"tf": "트위스티드 페이트", "mf": "미스 포츈", "j4": "자르반 4세", "lb": "르블랑",
+                 "gp": "갱플랭크", "tk": "탐 켄치", "ww": "워윅", "asol": "아우렐리온 솔", "kha": "카직스", "cait": "케이틀린",
+                 "mundo": "문도 박사", "nunu": "누누와 윌럼프", "heimer": "하이머딩거", "blitz": "블리츠크랭크", "yi": "마스터 이",
+                 "kass": "카사딘", "cass": "카시오페아", "voli": "볼리베어", "mord": "모데카이저", "naut": "노틸러스", "fiddle": "피들스틱",
+                 "kai'sa": "카이사", "kaisa": "카이사", "ksante": "크산테", "reksai": "렉사이", "velkoz": "벨코즈", "chogath": "초가스"})
+EN_RE = re.compile(r"(?<![A-Za-z0-9'])(" + "|".join(sorted(map(re.escape, EN_NAMES), key=len, reverse=True)) + r")(?![A-Za-z0-9'])", re.I)
 RECORDS = {r["id"]: r for r in _load_jsonl(PROC / "patch_notes.jsonl")}
 ALL_PATCHES = {r["patch"] for r in RECORDS.values()}
 BY_CHAMP = {}
@@ -204,7 +224,7 @@ def normalize(q):
                 i = out.find(a, i + len(n))
             else:
                 i = out.find(a, i + len(a))
-    out = re.sub(r"[A-Za-z]{3,}", lambda m: EN_NAMES.get(m[0].lower(), m[0]), out)
+    out = EN_RE.sub(lambda m: EN_NAMES[m[0].lower()], out)
     return out
 
 
@@ -219,10 +239,8 @@ def find_champion(q):
     for a, n in ALIASES.items():
         if any(alias_at(q, a, m.start()) for m in re.finditer(re.escape(a), q)):
             return n
-    for w in re.findall(r"[A-Za-z]{3,}", q):
-        if w.lower() in EN_NAMES:
-            return EN_NAMES[w.lower()]
-    return None
+    m = EN_RE.search(q)
+    return EN_NAMES[m[0].lower()] if m else None
 
 
 def find_item(t):
