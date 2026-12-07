@@ -14,6 +14,7 @@
   (--timeline 을 붙이면 아이템 구매 순서용 타임라인도 받음: 요청 수 2배)
   (--no-raw: 원본 매치 JSON 저장 안 함, 요약 participants.jsonl만 -> 용량 대폭 절약)
   (--seed-start N: 시드 플레이어 N번째부터 시작)
+  (--queue N: 다른 큐 수집. 예) --queue 2400 증강 칼바람 -> data/raw/riot/q2400/ 에 따로 저장, 증강 ID 포함)
 이어받기 기준은 participants.jsonl의 매치 ID다. 다른 컴퓨터에서 이어서 받으려면
 participants.jsonl 하나만 같은 경로(data/raw/riot/)에 복사해 두고 실행하면 된다.
 ※ 같은 API 키로 두 컴퓨터에서 동시에 돌리면 요청 제한(429)에 걸리니 한 곳에서만 실행할 것
@@ -36,7 +37,8 @@ SUMMARY = OUT / "participants.jsonl"
 SEEDS = OUT / "seed_puuids.json"
 PLATFORM = "https://kr.api.riotgames.com"
 REGION = "https://asia.api.riotgames.com"
-QUEUE = 420                                   # 솔로 랭크
+QUEUE = 420                                   # 솔로 랭크 (기본값, --queue로 변경)
+RANKED_QUEUES = {420, 440}                    # type="ranked" 필터를 붙이는 큐 (그 외 큐는 type 생략)
 INTERVAL = 1.3                                # 초 (2분 100회 제한 대응)
 DROP = {"riotIdGameName", "riotIdTagline", "summonerName", "summonerId", "puuid", "profileIcon", "summonerLevel"}
 
@@ -110,14 +112,14 @@ def seed_puuids():
     return puuids
 
 
-def summarize(m):
+def summarize(m, augments=False):
     info = m["info"]
     ps = info["participants"]
     rows = []
     for p in ps:
         opp = next((o for o in ps if o["teamId"] != p["teamId"] and o.get("teamPosition") == p.get("teamPosition")
                     and p.get("teamPosition")), None)
-        rows.append({
+        row = {
             "match_id": m["metadata"]["matchId"], "version": info.get("gameVersion"),
             "duration": info.get("gameDuration"), "champion": p.get("championName"), "champion_id": p.get("championId"),
             "position": p.get("teamPosition"), "team": p.get("teamId"), "win": p.get("win"),
@@ -125,7 +127,11 @@ def summarize(m):
             "items": [p.get(f"item{i}") for i in range(7)],
             "spells": [p.get("summoner1Id"), p.get("summoner2Id")],
             "kda": [p.get("kills"), p.get("deaths"), p.get("assists")],
-        })
+        }
+        if augments:                                        # 증강 모드: 큐 번호와 증강 ID 1~6 (0 = 미선택)
+            row["queue"] = info.get("queueId")
+            row["augments"] = [p.get(f"playerAugment{i}") for i in range(1, 7)]
+        rows.append(row)
     return rows
 
 
@@ -136,14 +142,26 @@ def main():
     ap.add_argument("--timeline", action="store_true", help="타임라인(구매 순서)도 받기")
     ap.add_argument("--no-raw", action="store_true", help="원본 매치 JSON 저장 안 함 (요약만)")
     ap.add_argument("--seed-start", type=int, default=0, help="시드 플레이어 시작 번호")
+    ap.add_argument("--queue", type=int, default=QUEUE,
+                    help="큐 번호 (420 솔로랭크 기본). 420 외의 큐는 data/raw/riot/q<큐>/ 에 따로 저장")
     a = ap.parse_args()
 
+    if a.queue == QUEUE:                                   # 기존 솔로랭크: 기존 경로 그대로
+        match_dir, tl_dir, summary = MATCH_DIR, TL_DIR, SUMMARY
+    else:                                                  # 다른 큐: 별도 폴더 (기존 participants.jsonl과 섞이지 않게)
+        qdir = OUT / f"q{a.queue}"
+        match_dir, tl_dir, summary = qdir / "matches", qdir / "timelines", qdir / "participants.jsonl"
+    id_params = {"queue": a.queue}
+    if a.queue in RANKED_QUEUES:
+        id_params["type"] = "ranked"
+    print(f"큐 {a.queue} | 저장: {summary.relative_to(ROOT)}")
+
     S.headers["X-Riot-Token"] = load_key()
-    MATCH_DIR.mkdir(parents=True, exist_ok=True)
-    TL_DIR.mkdir(parents=True, exist_ok=True)
-    have = {f.stem for f in MATCH_DIR.glob("*.json")}
-    if SUMMARY.exists():                                   # 요약 파일 기준으로 이어받기 (다른 컴퓨터와 공유 가능)
-        with SUMMARY.open(encoding="utf-8") as f:
+    match_dir.mkdir(parents=True, exist_ok=True)
+    tl_dir.mkdir(parents=True, exist_ok=True)
+    have = {f.stem for f in match_dir.glob("*.json")}
+    if summary.exists():                                   # 요약 파일 기준으로 이어받기 (다른 컴퓨터와 공유 가능)
+        with summary.open(encoding="utf-8") as f:
             for line in f:
                 if line.strip():
                     have.add(json.loads(line)["match_id"])
@@ -153,12 +171,12 @@ def main():
     start_time = int(time.time()) - a.days * 86400
 
     new, t0 = 0, time.time()
-    with SUMMARY.open("a", encoding="utf-8") as fs:
+    with summary.open("a", encoding="utf-8") as fs:
         for k, pu in enumerate(puuids):
             if k < a.seed_start:
                 continue
             ids = get(f"{REGION}/lol/match/v5/matches/by-puuid/{pu}/ids",
-                      queue=QUEUE, type="ranked", startTime=start_time, count=20) or []
+                      startTime=start_time, count=20, **id_params) or []
             for mid in ids:
                 if mid in have:
                     continue
@@ -170,8 +188,8 @@ def main():
                         p.pop(key, None)
                 m["metadata"].pop("participants", None)              # puuid 목록 제거
                 if not a.no_raw:
-                    (MATCH_DIR / f"{mid}.json").write_text(json.dumps(m, ensure_ascii=False), encoding="utf-8")
-                for row in summarize(m):
+                    (match_dir / f"{mid}.json").write_text(json.dumps(m, ensure_ascii=False), encoding="utf-8")
+                for row in summarize(m, augments=a.queue != QUEUE):
                     fs.write(json.dumps(row, ensure_ascii=False) + "\n")
                 fs.flush()
                 if a.timeline:
@@ -180,7 +198,7 @@ def main():
                         tl["metadata"].pop("participants", None)
                         for p in tl["info"].get("participants", []):
                             p.pop("puuid", None)
-                        (TL_DIR / f"{mid}.json").write_text(json.dumps(tl), encoding="utf-8")
+                        (tl_dir / f"{mid}.json").write_text(json.dumps(tl), encoding="utf-8")
                 have.add(mid)
                 new += 1
                 if new % 25 == 0:
