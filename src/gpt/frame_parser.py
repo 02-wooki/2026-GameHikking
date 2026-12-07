@@ -35,8 +35,66 @@ def _load():
     return model, tok, Masker(), bool(ck.get("role_tail"))
 
 
-def interpret(q, prev_frame=None):
-    """질문 -> 해석 틀 (dict). prev_frame: 같은 대화의 직전 해석 틀 또는 None"""
+# ---------------- 모델 뒤 보정 (12/7, 사용자 시연에서 나온 실패) ----------------
+# 모델(11h)은 '난이도'를 '쉬운'이 그대로 있을 때만 잡고('난이도 낮은', '안 어려운', '초보' X),
+# 조건만 덧붙이는 이어지는 질문('난이도 낮은 걸로')을 사이트밖으로 보냄. 이름 사전처럼 낱말로 정해지는 칸은 규칙으로 채운다.
+import re  # noqa: E402
+
+EASY_RE = re.compile(r"(난이도|난도)\s*(가|이|는)?\s*(낮|쉬|쉽|안\s*어려|안\s*높|별로\s*안)|안\s*어려운|어렵지\s*않|쉬운|쉬움|쉬워|"
+                     r"초보|입문|뉴비|롤린이|롤\s*처음|처음\s*하는|간단한|조작(이)?\s*(쉬|간단|어렵지)")
+COND_RE = re.compile(r"(걸로|것으로|거로|으로|로|중에서|중에|만|위주로?)\s*(추천)?\s*(해\s*줘|해줘|줘|부탁)?[?？!. ]*$")
+ROLE_WORDS = {"탱커": "탱커", "탱": "탱커", "전사": "전사", "브루저": "전사", "마법사": "마법사", "메이지": "마법사",
+              "암살자": "암살자", "암살": "암살자", "원딜": "원딜", "원거리": "원딜", "서포터": "서포터", "서폿": "서포터"}
+LANE_WORDS = {"탑": "탑", "정글": "정글", "미드": "미드", "원딜": "원딜", "바텀": "원딜", "봇": "원딜", "서폿": "서폿", "서포터": "서폿"}
+
+
+FOLLOW_RE = re.compile(r"이기|상대|라인전|카운터|템|빌드|스킬|콤보|패치|상향|하향|너프|버프|좋아|세|약해|강해|승률|룬|어떻게|팁")
+FOLLOW_INTENT = [(r"이기|상대|라인전|카운터|팁|어떻게", ["상대법"]), (r"템|빌드", ["템트리"]), (r"스킬|콤보", ["스킬"]),
+                 (r"패치|상향|하향|너프|버프", ["패치"]), (r"좋아|세|약해|강해|승률", ["성능"])]
+
+
+def refine(q, prev, f):
+    """모델 틀 f를 낱말 규칙으로 보정. 챔피언이 나온 질문(템트리·상대법 …)은 건드리지 않는다"""
+    import search as S
+    if S.find_champion(S.normalize(q)):                 # 질문에 챔피언이 직접 나오면 모델 판단을 그대로
+        return f
+    f = dict(f)
+    easy = bool(EASY_RE.search(q))
+    lane = next((v for w, v in LANE_WORDS.items() if w in q), None)
+    has_cond = easy or lane or any(w in q for w in ROLE_WORDS)
+    short = len(q.replace(" ", "")) <= 15
+    if prev and prev.get("범위", "롤") == "롤" and prev.get("의도") and short:
+        lost = f.get("범위") != "롤" or not f.get("의도") or (prev.get("챔피언") and not f.get("챔피언"))
+        # ① 조건만 덧붙인 이어지는 질문 ('난이도 낮은 걸로', '탑으로', '탱커 중에서'): 앞 틀을 이어받고 새 조건만 덮어씀
+        if has_cond and (lost or COND_RE.search(q)):
+            g = dict(prev)
+            for k in ("라인", "역할군", "난이도"):
+                if f.get(k):
+                    g[k] = f[k]
+            if lane and not f.get("라인"):
+                g["라인"] = lane
+            g.update(범위="롤", 이어받음=True)
+            f = g
+        # ② 챔피언 대화에서 이어진 짧은 롤 질문을 사이트밖으로 보낸 경우 ('야스오 템트리' -> '쉽게 이기는 법')
+        elif prev.get("챔피언") and lost and FOLLOW_RE.search(q):
+            g = dict(prev)
+            g.update(범위="롤", 이어받음=True, 의도=next((v for k, v in FOLLOW_INTENT if re.search(k, q)), prev["의도"]))
+            f = g
+    # ② 난이도: '난이도 낮은', '안 어려운', '초보' … -> 쉬움. 추천 질문이 아니었으면 추천으로
+    if easy and f.get("범위") in ("롤", "사이트밖", None):
+        f["난이도"] = "쉬움"
+        if f.get("범위") != "롤" or not f.get("의도"):
+            f["범위"], f["의도"] = "롤", ["추천"]
+    return f
+
+
+def interpret(q, prev_frame=None, use_rules=True):
+    """질문 -> 해석 틀 (dict). prev_frame: 같은 대화의 직전 해석 틀 또는 None. use_rules=False면 모델 출력 그대로"""
+    f = _interpret_model(q, prev_frame)
+    return refine(q, prev_frame, f) if use_rules else f
+
+
+def _interpret_model(q, prev_frame=None):
     import torch
     from frame_model import decode, encode
 
