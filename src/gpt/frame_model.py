@@ -47,10 +47,14 @@ class Masker:
             terms[n] = ("챔피언", n)
         for n in S.ITEM_NAMES:
             terms.setdefault(n, ("아이템", n))
+        self.item_aliases = set()
         for a, n in S.ITEM_ALIASES.items():
-            terms.setdefault(a, ("아이템", n))
+            if a not in terms:
+                terms[a] = ("아이템", n)
+                self.item_aliases.add(a)
         self.terms = terms
-        self.re = re.compile("|".join(re.escape(t) for t in sorted(terms, key=len, reverse=True)))
+        self.re = re.compile("|".join(re.escape(t) for t in sorted(terms, key=len, reverse=True)), re.I)   # 'QSS'·'IE'
+        self.lower = {t.lower(): t for t in terms}
 
     def mask(self, q, table=None):
         """q의 이름을 자리표시로. table: {(종류, 정식이름): 자리표시}를 이어서 씀(이전 틀과 번호 공유)"""
@@ -65,8 +69,15 @@ class Masker:
             return table[key]
 
         q = self.S.PATCH_RE.sub(lambda m: ph("패치", m[0].replace(" ", "")), q)
-        q = self.re.sub(lambda m: ph(*self.terms[m[0]])
-                        if self.terms[m[0]][0] != "챔피언" or self.S.name_ok(m.string, m[0], m.start()) else m[0], q)
+        def keep(m, t):
+            if self.terms[t][0] == "챔피언":
+                return self.S.name_ok(m.string, t, m.start())
+            return t not in self.item_aliases or self.S.item_alias_at(m.string, t, m.start())
+
+        def sub(m):
+            t = m[0] if m[0] in self.terms else self.lower[m[0].lower()]
+            return ph(*self.terms[t]) if keep(m, t) else m[0]
+        q = self.re.sub(sub, q)
         return q, table
 
     def prev_text(self, frame, table):
