@@ -233,11 +233,23 @@ def _strength(champ, pos=None):
     """성능: 상위권 경기 승률·경기 수 + 가장 최근 패치 변경"""
     _, _, stats, _ = R.data()
     by_pos = stats["champions"].get(champ, {})
-    lines = [f"**{champ} 성능** (_{stats.get('source')}_)"]
-    if pos and by_pos and pos not in by_pos:
-        lines.append(f"- {R.POS_KO.get(pos, pos)}: 상위권 경기 기록이 거의 없어요 (20경기 미만).")
-    if by_pos:
-        for p, st in sorted(by_pos.items(), key=lambda kv: (kv[0] != pos, -kv[1]["games"])):   # 물어본 라인 먼저
+    lane = R.POS_KO.get(pos, pos) if pos else None
+    lines = [f"**{champ}{' ' + lane if lane else ''} 성능** (_{stats.get('source')}_)"]
+    total = sum(v["games"] for v in by_pos.values())
+    if lane and by_pos:                                     # 물어본 라인을 먼저, 굵게 (12/8 '야스오 정글')
+        if pos in by_pos:
+            st = by_pos[pos]
+            lines.append(f"- **{lane}: {st['games']}경기, 승률 {st['win'] * 100:.1f}%** "
+                         f"(상위권 {champ} 경기의 {st['games'] / total * 100:.0f}%)")
+        else:
+            lines.append(f"- **{lane}: 상위권 경기 기록이 거의 없어요 (20경기 미만)** — 상위권에서는 {champ}{_j(champ, '을', '를')} "
+                         f"{lane}{'로' if (ord(lane[-1]) - 0xAC00) % 28 in (0, 8) else '으로'} 거의 쓰지 않아요.")
+        rest = sorted((kv for kv in by_pos.items() if kv[0] != pos), key=lambda kv: -kv[1]["games"])
+        if rest:
+            lines.append("\n다른 포지션 (참고)")
+            lines += [f"- {R.POS_KO.get(p, p)}: {st['games']}경기, 승률 {st['win'] * 100:.1f}%" for p, st in rest]
+    elif by_pos:
+        for p, st in sorted(by_pos.items(), key=lambda kv: -kv[1]["games"]):
             lines.append(f"- {R.POS_KO.get(p, p)}: {st['games']}경기, 승률 {st['win'] * 100:.1f}%")
     else:
         lines.append("- 상위권 경기 데이터가 부족합니다 (20경기 미만).")
@@ -377,7 +389,9 @@ def answer(q, f, mode=None, selector=None):
     words = q.split()
     if (len(words) == 2 and len(f.get("챔피언") or []) == 1 and f.get("라인") and intents in (["상대법"], ["개요"], ["성능"])
             and any(re.fullmatch(re.escape(w) + r"(으로|로)?", t) for w in LANE_WORDS for t in words)):
-        intents = ["성능", "템트리"]
+        c = (f["챔피언"][0])["이름"]
+        has = POS.get(f["라인"]) in R.data()[2]["champions"].get(c, {})
+        intents = ["성능", "템트리"] if has else ["성능"]        # 기록 없는 라인이면 다른 라인 템트리는 붙이지 않음
     # 패치 단서 없이 '스킬'만 있는 질문을 패치로 본 경우 ('렐의 스킬을 다 알려줘' -> 패치 개수=전체) -> 스킬
     if intents[:1] == ["패치"] and "스킬" in q and not PATCH_WORDS.search(q):
         intents[0] = "스킬"

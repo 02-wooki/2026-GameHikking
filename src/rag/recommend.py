@@ -93,7 +93,13 @@ def recommend_for(mine, enemy=None, pos=None):
     by_pos = stats["champions"].get(mine, {})
     if not by_pos:
         return {"ok": False, "message": f"{mine}의 상위권 경기 데이터가 부족합니다 (20경기 미만)."}
-    asked = pos if pos and pos not in by_pos else None               # 물어본 포지션이 집계에 없음 (12/8 '스오 정글 템트리')
+    if pos and pos not in by_pos:                                   # 물어본 포지션이 집계에 없음 (12/8 '스오 정글 템트리' -> 미드 템트리는 틀린 답)
+        lane, top = POS_KO.get(pos, pos), max(by_pos, key=lambda p: by_pos[p]["games"])
+        others = ", ".join(f"{POS_KO.get(p, p)} {v['games']}경기" for p, v in sorted(by_pos.items(), key=lambda kv: -kv[1]["games"]))
+        return {"ok": False, "message": f"**{mine} {lane} 템트리**\n- 상위권 경기에서 {mine} {_topic(lane)} 기록이 거의 없어서 (20경기 미만) "
+                f"템트리를 만들 수 없어요.\n- 상위권 {mine} 포지션: {others}\n\n"
+                f"_가장 많이 가는 {POS_KO.get(top, top)} 템트리는 '{mine} {POS_KO.get(top, top)} 템트리'로 물어보세요._"}
+    asked = None
     if pos not in by_pos:
         pos = max(by_pos, key=lambda p: by_pos[p]["games"])          # 가장 많이 플레이된 포지션
     st = by_pos[pos]
