@@ -180,6 +180,7 @@ def _fit(champ, item, pos=None):
 
 # '스킬 다 알려줘'·'스킬이 머야': 슬롯 없는 스킬 질문에서 키워드로 안 쓸 말 (12/8 파이 로그: 아우솔 -> W 하나만, 아리 스킬 전부 -> E)
 SKILL_ALL_WORDS = {"전부", "다", "머야", "뭐야", "뭐임", "뭐있음", "뭐있어", "전체", "모두", "싹다", "알려줘", "뭔데", "뭐지", "목록"}
+LANE_WORDS = ["탑", "정글", "미드", "원딜", "바텀", "봇", "서폿", "서포터"]
 PATCH_WORDS = re.compile(r"패치|상향|하향|너프|버프|바뀌|바꼈|변경|수정|리워크|롤백|\d+\.\d+")
 HASTE_RE = re.compile(r"쿨|가속|쿨감|쿨타임|재사용")
 
@@ -233,6 +234,8 @@ def _strength(champ, pos=None):
     _, _, stats, _ = R.data()
     by_pos = stats["champions"].get(champ, {})
     lines = [f"**{champ} 성능** (_{stats.get('source')}_)"]
+    if pos and by_pos and pos not in by_pos:
+        lines.append(f"- {R.POS_KO.get(pos, pos)}: 상위권 경기 기록이 거의 없어요 (20경기 미만).")
     if by_pos:
         for p, st in sorted(by_pos.items(), key=lambda kv: (kv[0] != pos, -kv[1]["games"])):   # 물어본 라인 먼저
             lines.append(f"- {R.POS_KO.get(p, p)}: {st['games']}경기, 승률 {st['win'] * 100:.1f}%")
@@ -370,6 +373,11 @@ def answer(q, f, mode=None, selector=None):
     # 템트리 + 스킬 + '쿨' ('아리 Q 쿨 줄이는 템'): 일반 템트리 대신 스킬 가속 아이템 + 그 스킬 설명 (12/8)
     if "템트리" in intents and f.get("스킬") in S.SLOT_LABEL and HASTE_RE.search(q) and _names(f, "나", "대상"):
         intents = ["스킬가속", "스킬"] + [i for i in intents if i not in ("템트리", "스킬", "개요")]
+    # '스오 정글'처럼 챔피언 + 라인만: 모델이 상대법(플레이 팁)으로 봄 -> 그 라인 성능 + 템트리 (12/8)
+    words = q.split()
+    if (len(words) == 2 and len(f.get("챔피언") or []) == 1 and f.get("라인") and intents in (["상대법"], ["개요"], ["성능"])
+            and any(re.fullmatch(re.escape(w) + r"(으로|로)?", t) for w in LANE_WORDS for t in words)):
+        intents = ["성능", "템트리"]
     # 패치 단서 없이 '스킬'만 있는 질문을 패치로 본 경우 ('렐의 스킬을 다 알려줘' -> 패치 개수=전체) -> 스킬
     if intents[:1] == ["패치"] and "스킬" in q and not PATCH_WORDS.search(q):
         intents[0] = "스킬"

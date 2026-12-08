@@ -93,6 +93,7 @@ def recommend_for(mine, enemy=None, pos=None):
     by_pos = stats["champions"].get(mine, {})
     if not by_pos:
         return {"ok": False, "message": f"{mine}의 상위권 경기 데이터가 부족합니다 (20경기 미만)."}
+    asked = pos if pos and pos not in by_pos else None               # 물어본 포지션이 집계에 없음 (12/8 '스오 정글 템트리')
     if pos not in by_pos:
         pos = max(by_pos, key=lambda p: by_pos[p]["games"])          # 가장 많이 플레이된 포지션
     st = by_pos[pos]
@@ -136,8 +137,14 @@ def recommend_for(mine, enemy=None, pos=None):
     if enemy and not matchup:
         notes.append(f"{mine} vs {enemy} 조합은 상위권 경기가 10판 미만이라, 상대 대응은 성향 규칙으로 계산했습니다.")
     return {"ok": True, "mine": mine, "enemy": enemy, "position": pos, "games": st["games"], "win": st["win"],
-            "enemy_kind": kind, "enemy_reason": reason, "matchup": matchup, "order": order,
+            "asked_pos": asked, "enemy_kind": kind, "enemy_reason": reason, "matchup": matchup, "order": order,
             "core": [c[1]["name"] for c in core], "notes": notes, "source": stats.get("source")}
+
+
+def _topic(w):
+    """받침 있으면 '은', 없으면 '는' ('정글은', '미드는')"""
+    ch = w[-1] if w else ""
+    return w + ("은" if "가" <= ch <= "힣" and (ord(ch) - 0xAC00) % 28 else "는")
 
 
 def to_markdown(r):
@@ -145,6 +152,9 @@ def to_markdown(r):
         return r["message"]
     lines = [f"**{r['mine']} {POS_KO.get(r['position'], r['position'])} 추천 템트리**"
              + (f" (상대 {r['enemy']})" if r["enemy"] else "")]
+    if r.get("asked_pos"):
+        lines.append(f"- 상위권 경기에서 {r['mine']} {_topic(POS_KO.get(r['asked_pos'], r['asked_pos']))} 기록이 거의 없어서 "
+                     f"(20경기 미만), 가장 많이 가는 {POS_KO.get(r['position'], r['position'])} 기준으로 보여 드려요.")
     lines.append(f"_근거: {r['source']} · {r['mine']} {POS_KO.get(r['position'])} {r['games']}경기, 승률 {r['win'] * 100:.1f}%_")
     if r["enemy"]:
         lines.append(f"- 상대 {r['enemy']}: **{r['enemy_kind']} 피해** 위주 ({r['enemy_reason']})")
